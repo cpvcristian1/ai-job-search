@@ -145,3 +145,8 @@ ATS parsers read the PDF's embedded text layer, not the rendered page. Extract i
 - [ ] Email and phone appear as **literal text** in the extraction (icon-glyph noise like `MOBILE-ALT`/`Envelope` is harmless, but a contact detail carried only by an icon or hyperlink is invisible to ATS)
 - [ ] Reading order of the extracted text matches the visual order (single-column stock template is safe; multi-column custom templates are where this breaks)
 - [ ] Posting keywords covered or honestly absent - synonym-only matches tightened to the posting's exact term where truthfully applicable, keywords the profile genuinely supports added to experience bullets, genuine gaps left visible and **never stuffed**
+
+### ATS layout condensado (reglas Rezi, 1 columna)
+- [ ] CV en **1 columna**, **sin tablas** ni headers/footers con contenido (el ATS los ignora o desordena)
+- [ ] Fuente estándar 10-12pt, márgenes normales, secciones Header/Experience/Education/Skills con fechas en formato estándar
+- [ ] Bullets de máximo 2 líneas, sin typos ni caracteres especiales de LaTeX visibles

@@ -179,6 +179,8 @@ Claiming a credential not yet held is a factual misstatement, and it is the kind
 - Rewrite bullet points to emphasize aspects most relevant to the target role
 - Use 4-6 bullets for most recent role, 3-4 for previous, 2-3 for older
 - **Emphasize measurable results** where possible: "Reduced processing time by X%", "Model adopted by the team"
+- **Every bullet carries a métrica (Rezi rule): verbo de acción + qué + con qué stack + número** (%, $, volumen, tiempo, latencia). Ej.: "Reduced API latency 35% (Go + Postgres, 500k req/día)" en vez de "Improved API performance".
+- **Prohibido inventar métricas.** Si no hay número real, se pregunta al usuario o se redacta el bullet sin número — nunca con número inventado.
 
 #### Check tenure against visible output
 
