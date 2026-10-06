@@ -53,6 +53,13 @@ class LoadCase(unittest.TestCase):
         for want in ("Python", "Go", "Docker", "Postgres"):
             self.assertIn(want, skills)
 
+    def test_ignores_placeholder_tokens(self):
+        self._profile("### Technical Skills\n"
+                      "- **Primary:** [YOUR_PRIMARY_SKILLS]\n"
+                      "- **Software:** Docker, [YOUR_TOOLS]\n")
+        skills = load_profile_skills(str(self.tmp))
+        self.assertEqual(skills, ["Docker"])
+
 
 if __name__ == "__main__":
     unittest.main()

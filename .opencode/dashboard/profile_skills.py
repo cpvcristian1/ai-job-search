@@ -15,7 +15,12 @@ _BULLET = re.compile(
 
 
 def _split_skills(text):
-    return [s.strip() for s in text.split(",") if s.strip()]
+    out = []
+    for part in text.split(","):
+        skill = part.strip()
+        if skill and not (skill.startswith("[") and skill.endswith("]")):
+            out.append(skill)
+    return out
 
 
 def load_profile_skills(base_dir):
