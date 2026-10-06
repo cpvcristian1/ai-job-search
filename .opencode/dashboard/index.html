@@ -301,11 +301,26 @@ async function loadOffers() {
   try {
     const r = await api('/api/offers');
     if (r.empty || !r.offers.length) { box.innerHTML = '<small class="mut">Sin ofertas — lanza «Buscar empleos».</small>'; return; }
-    box.innerHTML = '<table><tr><th>Fit</th><th>Puesto</th><th>Empresa</th><th>Score</th><th>Estado</th><th></th></tr>' +
-      r.offers.map(o => `<tr><td><span class="badge ${o.fit||''}">${o.fit||'–'}</span></td>
+    let have = null;
+    try { have = new Set((await api('/api/profile-skills')).skills.map(s => s.toLowerCase())); }
+    catch(e) { have = null; }
+    box.innerHTML = '<table><tr><th>Fit</th><th>Puesto</th><th>Empresa</th><th>Score</th><th>Skills</th><th>Estado</th><th></th></tr>' +
+      r.offers.map(o => {
+        const skills = o.skills || [];
+        let cell = '–';
+        if (skills.length && have && have.size) {
+          const m = skills.filter(s => have.has(String(s).toLowerCase()));
+          const x = skills.filter(s => !have.has(String(s).toLowerCase()));
+          cell = m.map(s => `<span class="badge high">${s}</span>`).join(' ') +
+            (x.length ? ' ' + x.map(s => `<span class="badge low">${s}</span>`).join(' ') : '');
+        } else if (skills.length && (!have || !have.size)) {
+          cell = '<small class="mut">completa /setup para ver match</small>';
+        }
+        return `<tr><td><span class="badge ${o.fit||''}">${o.fit||'–'}</span></td>
         <td>${o.title||''}</td><td>${o.company||''}</td>
-        <td>${o.rank_score ?? '–'}</td><td>${o.status||''}</td>
-        <td>${o.url?`<a href="${o.url}" target="_blank">ver</a>`:''}</td></tr>`).join('') + '</table>';
+        <td>${o.rank_score ?? '–'}</td><td>${cell}</td><td>${o.status||''}</td>
+        <td>${o.url?`<a href="${o.url}" target="_blank">ver</a>`:''}</td></tr>`;
+      }).join('') + '</table>';
   } catch(e) { box.textContent = 'error: ' + e.message; }
 }
 async function loadReport() {

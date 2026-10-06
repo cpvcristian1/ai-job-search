@@ -21,6 +21,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
 from upload_cv import save_cv, validate_cv_upload
+from profile_skills import load_profile_skills
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -435,6 +436,7 @@ def read_offers():
                 "deadline": e.get("deadline"),
                 "rank_score": e.get("rank_score"),
                 "rank_verdict": e.get("rank_verdict"),
+                "skills": e.get("skills") or [],
             }
         )
 
@@ -516,6 +518,8 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/offers":
             offers = read_offers()
             self._json({"empty": offers is None, "offers": offers or []})
+        elif path == "/api/profile-skills":
+            self._json({"skills": load_profile_skills(ROOT)})
         elif path == "/api/report":
             self._json({"exists": os.path.exists(REPORT_PATH)})
         elif path == "/api/settings":
