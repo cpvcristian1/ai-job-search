@@ -123,8 +123,18 @@ let jobs = [], active = null, offset = 0, pollTimer = null;
 
 async function api(path, opts) {
   const r = await fetch(path, opts);
-  if (!r.ok) throw new Error(await r.text());
+  if (!r.ok) {
+    let msg = await r.text();
+    try { const j = JSON.parse(msg); if (j.error) msg = j.error; } catch(e) {}
+    throw new Error(msg);
+  }
   return r.json();
+}
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+function safeUrl(u) {
+  return /^https?:\/\//i.test(u || '') ? u : '#';
 }
 function show(name) {
   document.querySelectorAll('section').forEach(s => s.classList.remove('on'));
@@ -158,19 +168,34 @@ async function uploadCV() {
     const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(f);
   });
   st.textContent = 'Subiendo y lanzando /setup…';
+  const payload = {filename: f.name,
+    data_b64: String(dataUrl).split(',')[1] || '',
+    languages: langs,
+    workMode: document.getElementById('cvworkmode').value,
+    location: document.getElementById('cvlocation').value.trim(),
+    notes: document.getElementById('cvnotes').value.trim()};
   try {
     const meta = await api('/api/upload-cv', {method:'POST',
       headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({filename: f.name,
-        data_b64: String(dataUrl).split(',')[1] || '',
-        languages: langs,
-        workMode: document.getElementById('cvworkmode').value,
-        location: document.getElementById('cvlocation').value.trim(),
-        notes: document.getElementById('cvnotes').value.trim()})});
+      body: JSON.stringify(payload)});
     st.textContent = 'CV guardado en ' + meta.saved + '. /setup en marcha.';
     if (meta.job) select(meta.job.id);
     refreshJobs();
-  } catch(e) { st.textContent = 'Error: ' + e.message; }
+  } catch(e) {
+    if (/Ya existe/.test(e.message) && confirm(e.message + ' ¿Sobrescribir y continuar?')) {
+      payload.overwrite = true;
+      try {
+        const meta = await api('/api/upload-cv', {method:'POST',
+          headers:{'Content-Type':'application/json'},
+          body: JSON.stringify(payload)});
+        st.textContent = 'CV guardado en ' + meta.saved + '. /setup en marcha.';
+        if (meta.job) select(meta.job.id);
+        refreshJobs();
+        return;
+      } catch(e2) { st.textContent = 'Error: ' + e2.message; return; }
+    }
+    st.textContent = 'Error: ' + e.message;
+  }
 }
 async function launch(command) {
   const args = command === 'apply' ? document.getElementById('url').value.trim() : '';
@@ -292,8 +317,8 @@ async function loadTracker() {
     const r = await api('/api/tracker');
     if (r.empty || !r.rows.length) { box.innerHTML = '<small class="mut">Sin tracker todavía — ejecuta /setup primero.</small>'; return; }
     const cols = Object.keys(r.rows[0]);
-    box.innerHTML = `<table><tr>${cols.map(c=>`<th>${c}</th>`).join('')}</tr>` +
-      r.rows.map(row => `<tr>${cols.map(c=>`<td>${row[c] ?? ''}</td>`).join('')}</tr>`).join('') + '</table>';
+    box.innerHTML = `<table><tr>${cols.map(c=>`<th>${esc(c)}</th>`).join('')}</tr>` +
+      r.rows.map(row => `<tr>${cols.map(c=>`<td>${esc(row[c] ?? '')}</td>`).join('')}</tr>`).join('') + '</table>';
   } catch(e) { box.textContent = 'error: ' + e.message; }
 }
 async function loadOffers() {
@@ -311,15 +336,15 @@ async function loadOffers() {
         if (skills.length && have && have.size) {
           const m = skills.filter(s => have.has(String(s).toLowerCase()));
           const x = skills.filter(s => !have.has(String(s).toLowerCase()));
-          cell = m.map(s => `<span class="badge high">${s}</span>`).join(' ') +
-            (x.length ? ' ' + x.map(s => `<span class="badge low">${s}</span>`).join(' ') : '');
+          cell = m.map(s => `<span class="badge high">${esc(s)}</span>`).join(' ') +
+            (x.length ? ' ' + x.map(s => `<span class="badge low">${esc(s)}</span>`).join(' ') : '');
         } else if (skills.length && (!have || !have.size)) {
           cell = '<small class="mut">completa /setup para ver match</small>';
         }
-        return `<tr><td><span class="badge ${o.fit||''}">${o.fit||'–'}</span></td>
-        <td>${o.title||''}</td><td>${o.company||''}</td>
-        <td>${o.rank_score ?? '–'}</td><td>${cell}</td><td>${o.status||''}</td>
-        <td>${o.url?`<a href="${o.url}" target="_blank">ver</a>`:''}</td></tr>`;
+        return `<tr><td><span class="badge ${esc(o.fit)||''}">${esc(o.fit)||'–'}</span></td>
+        <td>${esc(o.title)}</td><td>${esc(o.company)}</td>
+        <td>${o.rank_score ?? '–'}</td><td>${cell}</td><td>${esc(o.status)}</td>
+        <td>${o.url?`<a href="${esc(safeUrl(o.url))}" target="_blank">ver</a>`:''}</td></tr>`;
       }).join('') + '</table>';
   } catch(e) { box.textContent = 'error: ' + e.message; }
 }
@@ -333,6 +358,7 @@ async function loadReport() {
   } catch(e) { box.textContent = 'error: ' + e.message; }
 }
 document.getElementById('answer').addEventListener('keydown', e => { if (e.key === 'Enter') sendAnswer(); });
+addLangRow();
 loadModels(); loadAuth();
 refreshJobs(); setInterval(refreshJobs, 5000); setInterval(loadAuth, 15000);
 </script>

@@ -95,12 +95,16 @@ class ProfileCase(unittest.TestCase):
         self.assertIn("B2", text)
 
     def test_profile_updates_are_idempotent(self):
-        for _ in range(2):
-            write_profile_updates(
-                str(self.tmp), self._langs(), "remoto", "",
-                "quiero reorientarme a datos")
-        text = (self.tmp / "CLAUDE.md").read_text(encoding="utf-8")
-        self.assertEqual(text.count("DASHBOARD-LANGUAGES"), 2)
+        write_profile_updates(
+            str(self.tmp), self._langs(), "remoto", "",
+            "quiero reorientarme a datos")
+        first = (self.tmp / "CLAUDE.md").read_text(encoding="utf-8")
+        write_profile_updates(
+            str(self.tmp), self._langs(), "remoto", "",
+            "quiero reorientarme a datos")
+        second = (self.tmp / "CLAUDE.md").read_text(encoding="utf-8")
+        self.assertEqual(first, second)
+        self.assertEqual(first.count("<!-- DASHBOARD-LANGUAGES -->"), 1)
 
     def test_rejects_unknown_level(self):
         with self.assertRaises(ValueError):
@@ -108,6 +112,42 @@ class ProfileCase(unittest.TestCase):
                 str(self.tmp),
                 [{"lang": "Inglés", "level": "Fluido-mas-o-menos"}],
                 "remoto", "", "")
+
+
+class HandleUploadCase(unittest.TestCase):
+    def setUp(self):
+        self._tmp = TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+        self.addCleanup(self._tmp.cleanup)
+
+    def _body(self, **over):
+        body = {"filename": "cv.pdf",
+                "data_b64": b64(PDF),
+                "languages": [{"lang": "Español", "level": "Nativo"}],
+                "workMode": "remoto", "location": "", "notes": ""}
+        body.update(over)
+        return body
+
+    def test_validates_profile_before_saving(self):
+        import server
+        body = self._body(
+            languages=[{"lang": "Inglés", "level": "Fluido-mas-o-menos"}])
+        with self.assertRaises(ValueError):
+            server.handle_upload(body, str(self.tmp))
+        self.assertFalse((self.tmp / "documents" / "cv" / "cv.pdf").exists())
+
+    def test_returns_saved_and_job(self):
+        import server
+        real_launch = server.launch_job
+        server.launch_job = lambda command, args: {"id": "abc",
+                                                   "command": command}
+        try:
+            res = server.handle_upload(self._body(), str(self.tmp))
+        finally:
+            server.launch_job = real_launch
+        self.assertTrue(res["saved"].endswith("cv.pdf"))
+        self.assertEqual(res["job"]["id"], "abc")
+        self.assertTrue((self.tmp / "documents" / "cv" / "cv.pdf").exists())
 
 
 if __name__ == "__main__":

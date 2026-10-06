@@ -275,6 +275,32 @@ def build_message(command, args_text):
     return text.strip()
 
 
+def handle_upload(body, base_dir):
+    """Validate-then-save upload pipeline. Returns {"saved", "job"}.
+
+    Raises ValueError/FileExistsError (→ 400) or OSError (→ 500, e.g.
+    missing setup spec in launch_job). Nothing is written unless every
+    validation passes.
+    """
+    languages = body.get("languages") or []
+    mode = (body.get("workMode") or "cualquiera").strip()
+    for entry in languages:
+        level = ((entry or {}).get("level") or "").strip()
+        if level.casefold() not in ALLOWED_LEVELS:
+            raise ValueError("Nivel de idioma no válido: %r." % level)
+    if mode.casefold() not in ALLOWED_MODES:
+        raise ValueError("Modo de trabajo no válido: %r." % mode)
+    safe, raw = validate_cv_upload(
+        body.get("filename") or "cv.pdf", body.get("data_b64") or "")
+    saved = save_cv(safe, raw, os.path.join(base_dir, "documents", "cv"),
+                    overwrite=bool(body.get("overwrite")))
+    write_profile_updates(base_dir, languages, mode,
+                          body.get("location") or "", body.get("notes") or "")
+    meta = launch_job("setup", "")
+    return {"saved": os.path.relpath(saved, base_dir),
+            "job": public_meta(meta)}
+
+
 def launch_job(command, args_text="", model=None):
     jid = uuid.uuid4().hex[:8]
     message = build_message(command, args_text)
@@ -412,12 +438,15 @@ def read_tracker():
     return rows
 
 
-def read_offers():
-    path = os.path.join(ROOT, "job_scraper", "seen_jobs.json")
+def read_offers(path=None):
+    path = path or os.path.join(ROOT, "job_scraper", "seen_jobs.json")
     if not os.path.exists(path):
         return None
-    with open(path, encoding="utf-8") as f:
-        data = json.load(f)
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return []
     seen = data.get("seen", {}) if isinstance(data, dict) else {}
     offers = []
     for key, e in seen.items():
@@ -436,7 +465,8 @@ def read_offers():
                 "deadline": e.get("deadline"),
                 "rank_score": e.get("rank_score"),
                 "rank_verdict": e.get("rank_verdict"),
-                "skills": e.get("skills") or [],
+                "skills": [s for s in (e.get("skills") or [])
+                           if isinstance(s, str)],
             }
         )
 
@@ -542,21 +572,11 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/upload-cv":
             body = self._body()
             try:
-                safe, raw = validate_cv_upload(
-                    body.get("filename") or "cv.pdf",
-                    body.get("data_b64") or "")
-                saved = save_cv(
-                    safe, raw, os.path.join(ROOT, "documents", "cv"),
-                    overwrite=bool(body.get("overwrite")))
-                write_profile_updates(
-                    ROOT, body.get("languages") or [],
-                    body.get("workMode") or "cualquiera",
-                    body.get("location") or "", body.get("notes") or "")
+                self._json(handle_upload(body, ROOT))
             except (ValueError, FileExistsError) as exc:
                 return self._json({"error": str(exc)}, 400)
-            meta = launch_job("setup", "")
-            self._json({"saved": os.path.relpath(saved, ROOT),
-                        "job": public_meta(meta)})
+            except OSError as exc:
+                return self._json({"error": str(exc)}, 500)
         elif path == "/api/settings":
             body = self._body()
             model = (body.get("model") or "").strip()

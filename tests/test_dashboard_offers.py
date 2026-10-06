@@ -61,5 +61,18 @@ class LoadCase(unittest.TestCase):
         self.assertEqual(skills, ["Docker"])
 
 
+class ReadOffersCase(unittest.TestCase):
+    def setUp(self):
+        self._tmp = TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+        self.addCleanup(self._tmp.cleanup)
+
+    def test_corrupt_seen_jobs_returns_empty(self):
+        import server
+        bad = self.tmp / "seen_jobs.json"
+        bad.write_text("{no es json", encoding="utf-8")
+        self.assertEqual(server.read_offers(str(bad)), [])
+
+
 if __name__ == "__main__":
     unittest.main()
