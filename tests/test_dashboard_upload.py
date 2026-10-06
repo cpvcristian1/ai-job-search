@@ -15,6 +15,7 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / ".opencode" / "dashboard"))
 
 from upload_cv import save_cv, validate_cv_upload
+from server import write_profile_updates
 
 
 def b64(data: bytes) -> str:
@@ -71,6 +72,42 @@ class SaveCase(unittest.TestCase):
         (self.tmp / "cv.pdf").write_bytes(b"original")
         saved = save_cv("cv.pdf", PDF, str(self.tmp), overwrite=True)
         self.assertEqual(Path(saved).read_bytes(), PDF)
+
+
+class ProfileCase(unittest.TestCase):
+    def setUp(self):
+        self._tmp = TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+        self.addCleanup(self._tmp.cleanup)
+
+    def _langs(self):
+        return [
+            {"lang": "Español", "level": "Nativo"},
+            {"lang": "Inglés", "level": "B2"},
+        ]
+
+    def test_upload_endpoint_writes_languages(self):
+        write_profile_updates(
+            str(self.tmp), self._langs(), "remoto", "",
+            "quiero reorientarme a datos")
+        text = (self.tmp / "CLAUDE.md").read_text(encoding="utf-8")
+        self.assertIn("Español", text)
+        self.assertIn("B2", text)
+
+    def test_profile_updates_are_idempotent(self):
+        for _ in range(2):
+            write_profile_updates(
+                str(self.tmp), self._langs(), "remoto", "",
+                "quiero reorientarme a datos")
+        text = (self.tmp / "CLAUDE.md").read_text(encoding="utf-8")
+        self.assertEqual(text.count("DASHBOARD-LANGUAGES"), 2)
+
+    def test_rejects_unknown_level(self):
+        with self.assertRaises(ValueError):
+            write_profile_updates(
+                str(self.tmp),
+                [{"lang": "Inglés", "level": "Fluido-mas-o-menos"}],
+                "remoto", "", "")
 
 
 if __name__ == "__main__":
