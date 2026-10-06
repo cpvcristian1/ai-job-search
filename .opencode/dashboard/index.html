@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>AI Job Search — Panel</title>
+<style>
+  :root { --bg:#16181d; --panel:#1f232b; --line:#2e3440; --txt:#e6e9ef; --mut:#9aa3b2;
+          --acc:#7aa2f7; --ok:#9ece6a; --err:#f7768e; --run:#e0af68; }
+  body { background:var(--bg); color:var(--txt); font-family:system-ui,sans-serif; margin:0; }
+  header { padding:12px 20px; border-bottom:1px solid var(--line); display:flex; gap:12px; align-items:center; }
+  header h1 { font-size:18px; margin:0; }
+  header small { color:var(--mut); }
+  main { display:grid; grid-template-columns:300px 1fr; gap:12px; padding:12px 20px; max-width:1400px; margin:0 auto; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px; }
+  .card h2 { font-size:14px; margin:0 0 10px; color:var(--mut); text-transform:uppercase; letter-spacing:.05em; }
+  button { background:var(--acc); color:#0b0d12; border:0; border-radius:6px; padding:8px 12px;
+           font-weight:600; cursor:pointer; width:100%; margin-bottom:8px; }
+  button:disabled { opacity:.45; cursor:default; }
+  button.ghost { background:transparent; color:var(--acc); border:1px solid var(--acc); }
+  input[type=text] { width:100%; box-sizing:border-box; background:#10131a; color:var(--txt);
+                     border:1px solid var(--line); border-radius:6px; padding:8px; margin-bottom:8px; }
+  select { width:100%; box-sizing:border-box; background:#10131a; color:var(--txt);
+           border:1px solid var(--line); border-radius:6px; padding:8px; margin-bottom:8px; }
+  .job { padding:8px; border:1px solid var(--line); border-radius:6px; margin-bottom:8px; cursor:pointer; }
+  .job.sel { border-color:var(--acc); }
+  .job .t { font-size:13px; }
+  .dot { display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:6px; }
+  .running { background:var(--run); } .done { background:var(--ok); }
+  .error { background:var(--err); } .interrupted { background:var(--mut); }
+  #chat { height:52vh; overflow-y:auto; border:1px solid var(--line); border-radius:6px; padding:10px;
+          background:#10131a; margin-bottom:8px; }
+  .msg { background:#232836; border-radius:6px; padding:8px 10px; margin-bottom:8px; white-space:pre-wrap;
+         font-size:14px; }
+  .chip { font-size:12px; color:var(--mut); margin-bottom:4px; font-family:monospace; }
+  .meta { font-size:12px; color:var(--ok); margin-bottom:4px; }
+  #answerRow { display:flex; gap:8px; }
+  #answerRow input { flex:1; margin:0; }
+  #answerRow button { width:auto; margin:0; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th,td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); }
+  th { color:var(--mut); }
+  .badge { display:inline-block; padding:1px 8px; border-radius:10px; font-size:12px; background:#2e3440; }
+  .high { background:#2c4a2c; } .medium { background:#4a422c; } .low { background:#4a2c2c; }
+  nav { display:flex; gap:8px; padding:0 20px; max-width:1400px; margin:12px auto 0; }
+  nav button { width:auto; margin:0; }
+  section { display:none; } section.on { display:block; }
+  small.mut { color:var(--mut); }
+</style>
+</head>
+<body>
+<header>
+  <h1>🔎 AI Job Search</h1>
+  <small>Proveedor/modelo seleccionable · <span id="conn">conectando…</span></small>
+</header>
+<nav>
+  <button class="ghost" onclick="show('jobs')">Trabajos</button>
+  <button class="ghost" onclick="show('tracker')">Tracker</button>
+  <button class="ghost" onclick="show('offers')">Ofertas</button>
+  <button class="ghost" onclick="show('report')">Informe</button>
+</nav>
+<main>
+  <div>
+    <section id="s-jobs" class="on">
+      <div class="card">
+        <h2>Acciones</h2>
+        <select id="modelList" onchange="chooseModel()"><option value="">Modelos detectados…</option></select>
+        <input id="model" type="text" placeholder="Modelo (p. ej. google/gemini-3.1-pro-preview u ollama/llama3.1)">
+        <button class="ghost" onclick="saveModel()">Guardar modelo predeterminado</button>
+        <small class="mut" id="modelnote" style="display:block;margin:-4px 0 8px"></small>
+        <button onclick="launch('scrape')">🔍 Buscar empleos</button>
+        <button onclick="launch('rank')">📊 Rankear ofertas</button>
+        <input id="url" type="text" placeholder="https://… URL del puesto">
+        <button onclick="launch('apply')">✍️ Postularse (URL)</button>
+        <button class="ghost" onclick="launch('html-report')">📄 Generar informe</button>
+      </div>
+      <div class="card" style="margin-top:12px">
+        <h2>Perfil / CV</h2>
+        <small class="mut">Paso 1 — tu CV en PDF</small>
+        <input id="cvfile" type="file" accept=".pdf,application/pdf" style="margin-bottom:8px">
+        <small class="mut">Paso 2 — idiomas, modo y ubicación</small>
+        <div id="cvlangs"></div>
+        <button class="ghost" onclick="addLangRow()">+ Añadir idioma</button>
+        <select id="cvworkmode">
+          <option value="remoto">Remoto</option>
+          <option value="híbrido">Híbrido</option>
+          <option value="presencial">Presencial</option>
+          <option value="cualquiera" selected>Cualquiera</option>
+        </select>
+        <input id="cvlocation" type="text" placeholder="Ubicación opcional (p. ej. Remote, Madrid)">
+        <small class="mut">Paso 3 — observaciones (p. ej. reorientar tu carrera)</small>
+        <input id="cvnotes" type="text" placeholder="Cuéntame tu objetivo…">
+        <button onclick="uploadCV()">⬆️ Subir CV y lanzar /setup</button>
+        <small class="mut" id="cvstatus"></small>
+      </div>
+      <div class="card" style="margin-top:12px">
+        <h2>Cuentas / proveedores</h2>
+        <div id="auth"><small class="mut">cargando…</small></div>
+        <small class="mut" style="display:block;margin-top:8px">
+          <button class="ghost" onclick="providerLogin()">Conectar proveedor (OAuth/API)</button>
+          <small class="mut">Abre el asistente oficial de opencode en una terminal nueva. Ahí eliges proveedor y método de login.</small>
+        </small>
+      </div>
+      <div class="card" style="margin-top:12px">
+        <h2>Historial</h2>
+        <div id="joblist"><small class="mut">sin trabajos</small></div>
+      </div>
+    </section>
+    <section id="s-tracker"><div class="card"><h2>Tracker</h2><div id="tracker">…</div></div></section>
+    <section id="s-offers"><div class="card"><h2>Ofertas vistas</h2><div id="offers">…</div></div></section>
+    <section id="s-report"><div class="card"><h2>Informe</h2><div id="report">…</div></div></section>
+  </div>
+  <div class="card">
+    <h2 id="chatTitle">Conversación</h2>
+    <div id="chat"><small class="mut">Lanza una acción para ver el progreso aquí.</small></div>
+    <div id="answerRow">
+      <input id="answer" type="text" placeholder="Responder al agente…" disabled>
+      <button id="sendBtn" onclick="sendAnswer()" disabled>Enviar</button>
+    </div>
+  </div>
+</main>
+<script>
+let jobs = [], active = null, offset = 0, pollTimer = null;
+
+async function api(path, opts) {
+  const r = await fetch(path, opts);
+  if (!r.ok) throw new Error(await r.text());
+  return r.json();
+}
+function show(name) {
+  document.querySelectorAll('section').forEach(s => s.classList.remove('on'));
+  document.getElementById('s-' + name).classList.add('on');
+  if (name === 'tracker') loadTracker();
+  if (name === 'offers') loadOffers();
+  if (name === 'report') loadReport();
+}
+const CV_LEVELS = ['Nativo','A1','A2','B1','B2','C1','C2','Profesional'];
+function addLangRow() {
+  const box = document.getElementById('cvlangs');
+  const row = document.createElement('div');
+  row.style.cssText = 'display:flex;gap:8px;margin-bottom:8px';
+  const lang = document.createElement('input');
+  lang.type = 'text'; lang.placeholder = 'Idioma (p. ej. Inglés)'; lang.className = 'cvlang';
+  const lvl = document.createElement('select'); lvl.className = 'cvlevel';
+  CV_LEVELS.forEach(l => { const o = document.createElement('option'); o.value = l; o.textContent = l; lvl.appendChild(o); });
+  row.appendChild(lang); row.appendChild(lvl); box.appendChild(row);
+}
+async function uploadCV() {
+  const st = document.getElementById('cvstatus');
+  const f = document.getElementById('cvfile').files[0];
+  if (!f) { st.textContent = 'Elige un PDF primero.'; return; }
+  if (!/\.pdf$/i.test(f.name)) { st.textContent = 'Solo PDF.'; return; }
+  if (f.size > 10 * 1024 * 1024) { st.textContent = 'El PDF supera 10 MB.'; return; }
+  const langs = [...document.querySelectorAll('#cvlangs > div')].map(r => ({
+    lang: r.querySelector('.cvlang').value.trim(),
+    level: r.querySelector('.cvlevel').value
+  })).filter(x => x.lang);
+  const dataUrl = await new Promise((res, rej) => {
+    const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(f);
+  });
+  st.textContent = 'Subiendo y lanzando /setup…';
+  try {
+    const meta = await api('/api/upload-cv', {method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({filename: f.name,
+        data_b64: String(dataUrl).split(',')[1] || '',
+        languages: langs,
+        workMode: document.getElementById('cvworkmode').value,
+        location: document.getElementById('cvlocation').value.trim(),
+        notes: document.getElementById('cvnotes').value.trim()})});
+    st.textContent = 'CV guardado en ' + meta.saved + '. /setup en marcha.';
+    if (meta.job) select(meta.job.id);
+    refreshJobs();
+  } catch(e) { st.textContent = 'Error: ' + e.message; }
+}
+async function launch(command) {
+  const args = command === 'apply' ? document.getElementById('url').value.trim() : '';
+  if (command === 'apply' && !args) { alert('Pega la URL del puesto primero'); return; }
+  const model = document.getElementById('model').value.trim() || null;
+  const meta = await api('/api/jobs', {method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({command, args, model})});
+  select(meta.id);
+  refreshJobs();
+}
+async function loadModels() {
+  const sel = document.getElementById('modelList');
+  const input = document.getElementById('model');
+  if (sel.dataset.loaded) return;
+  sel.dataset.loaded = '1';
+  try {
+    const s = await api('/api/settings');
+    const r = await api('/api/models');
+    for (const model of r.models) {
+      const option = document.createElement('option');
+      option.value = model; option.textContent = model; sel.appendChild(option);
+    }
+    input.value = s.model || r.models[0] || '';
+    if (input.value && r.models.includes(input.value)) sel.value = input.value;
+    document.getElementById('modelnote').textContent =
+      'Predeterminado: ' + (s.model || 'modelo de opencode.json');
+  } catch(e) { document.getElementById('modelnote').textContent = 'no se pudieron cargar los modelos'; }
+}
+function chooseModel() {
+  const selected = document.getElementById('modelList').value;
+  if (selected) document.getElementById('model').value = selected;
+}
+async function saveModel() {
+  const model = document.getElementById('model').value.trim();
+  try {
+    const s = await api('/api/settings', {method:'POST',
+      headers:{'Content-Type':'application/json'}, body: JSON.stringify({model})});
+    document.getElementById('modelnote').textContent =
+      'Predeterminado: ' + (s.model || 'modelo de opencode.json');
+  } catch(e) { document.getElementById('modelnote').textContent = 'No se pudo guardar: ' + e.message; }
+}
+async function providerLogin() {
+  try {
+    await api('/api/auth/login', {method:'POST'});
+    document.getElementById('auth').textContent = 'Asistente abierto en una terminal nueva. Completa allí el login y actualiza esta página.';
+    setTimeout(loadAuth, 5000);
+  } catch(e) { document.getElementById('auth').textContent = 'No se pudo abrir el asistente: ' + e.message; }
+}
+async function loadAuth() {
+  const box = document.getElementById('auth');
+  try {
+    const a = await api('/api/auth');
+    const line = (a.raw || '').trim().split('\n')[0] || '';
+    box.innerHTML = '<small class="mut">' + (line || 'sin datos') + '</small>' +
+      '<pre style="white-space:pre-wrap;font-size:12px;max-height:140px;overflow:auto">' +
+      (a.raw || '').replace(/[<>&]/g, c => ({'<':'&lt;','>':'&gt;','&':'&amp;'}[c])) + '</pre>';
+  } catch(e) { box.textContent = 'error: ' + e.message; }
+}
+async function refreshJobs() {
+  try {
+    jobs = await api('/api/jobs');
+    document.getElementById('conn').textContent = 'conectado';
+  } catch(e) { document.getElementById('conn').textContent = 'sin conexión'; return; }
+  const box = document.getElementById('joblist');
+  if (!jobs.length) { box.innerHTML = '<small class="mut">sin trabajos</small>'; return; }
+  box.innerHTML = jobs.map(j =>
+    `<div class="job${j.id===active?' sel':''}" onclick="select('${j.id}')">
+       <span class="dot ${j.status}"></span><b>/${j.command}</b>
+       <div class="t">${new Date(j.created*1000).toLocaleString()} · ${j.status}</div>
+     </div>`).join('');
+}
+function select(id) {
+  active = id; offset = 0;
+  document.getElementById('chat').innerHTML = '';
+  const j = jobs.find(x => x.id === id);
+  document.getElementById('chatTitle').textContent = j ? `/${j.command} — ${j.status}` : 'Conversación';
+  pollLog();
+  clearInterval(pollTimer); pollTimer = setInterval(pollLog, 1500);
+}
+function addItem(it) {
+  const chat = document.getElementById('chat');
+  const d = document.createElement(it.kind === 'text' ? 'div' : 'div');
+  if (it.kind === 'text') { d.className = 'msg'; d.textContent = it.text; }
+  else if (it.kind === 'meta') { d.className = 'meta'; d.textContent = '⚙ ' + it.text; }
+  else if (it.kind === 'chip') { d.className = 'chip'; d.textContent = '▸ ' + it.label + (it.detail ? ' — ' + it.detail : ''); }
+  else { d.className = 'chip'; d.textContent = it.text; }
+  chat.appendChild(d); chat.scrollTop = chat.scrollHeight;
+}
+async function pollLog() {
+  if (!active) return;
+  try {
+    const r = await api(`/api/jobs/${active}/log?offset=${offset}`);
+    offset = r.offset;
+    (r.items || []).forEach(addItem);
+    const canAnswer = !r.running && r.session_id;
+    document.getElementById('answer').disabled = !canAnswer;
+    document.getElementById('sendBtn').disabled = !canAnswer;
+    const j = jobs.find(x => x.id === active);
+    if (j && j.status !== r.status) { j.status = r.status; refreshJobs();
+      document.getElementById('chatTitle').textContent = `/${j.command} — ${r.status}`; }
+  } catch(e) { /* reintentar */ }
+}
+async function sendAnswer() {
+  const inp = document.getElementById('answer');
+  const text = inp.value.trim(); if (!text || !active) return;
+  inp.value = ''; inp.disabled = true; document.getElementById('sendBtn').disabled = true;
+  const d = document.createElement('div'); d.className = 'msg';
+  d.style.borderLeft = '3px solid var(--acc)';
+  d.textContent = '🧑 ' + text;
+  const chat = document.getElementById('chat'); chat.appendChild(d); chat.scrollTop = chat.scrollHeight;
+  await api(`/api/jobs/${active}/answer`, {method:'POST',
+    headers:{'Content-Type':'application/json'}, body: JSON.stringify({text})});
+  refreshJobs(); pollLog();
+}
+async function loadTracker() {
+  const box = document.getElementById('tracker');
+  try {
+    const r = await api('/api/tracker');
+    if (r.empty || !r.rows.length) { box.innerHTML = '<small class="mut">Sin tracker todavía — ejecuta /setup primero.</small>'; return; }
+    const cols = Object.keys(r.rows[0]);
+    box.innerHTML = `<table><tr>${cols.map(c=>`<th>${c}</th>`).join('')}</tr>` +
+      r.rows.map(row => `<tr>${cols.map(c=>`<td>${row[c] ?? ''}</td>`).join('')}</tr>`).join('') + '</table>';
+  } catch(e) { box.textContent = 'error: ' + e.message; }
+}
+async function loadOffers() {
+  const box = document.getElementById('offers');
+  try {
+    const r = await api('/api/offers');
+    if (r.empty || !r.offers.length) { box.innerHTML = '<small class="mut">Sin ofertas — lanza «Buscar empleos».</small>'; return; }
+    box.innerHTML = '<table><tr><th>Fit</th><th>Puesto</th><th>Empresa</th><th>Score</th><th>Estado</th><th></th></tr>' +
+      r.offers.map(o => `<tr><td><span class="badge ${o.fit||''}">${o.fit||'–'}</span></td>
+        <td>${o.title||''}</td><td>${o.company||''}</td>
+        <td>${o.rank_score ?? '–'}</td><td>${o.status||''}</td>
+        <td>${o.url?`<a href="${o.url}" target="_blank">ver</a>`:''}</td></tr>`).join('') + '</table>';
+  } catch(e) { box.textContent = 'error: ' + e.message; }
+}
+async function loadReport() {
+  const box = document.getElementById('report');
+  try {
+    const r = await api('/api/report');
+    box.innerHTML = r.exists
+      ? '<a href="/report" target="_blank">Abrir application-dashboard.html ↗</a>'
+      : '<small class="mut">Sin informe — pulsa «Generar informe».</small>';
+  } catch(e) { box.textContent = 'error: ' + e.message; }
+}
+document.getElementById('answer').addEventListener('keydown', e => { if (e.key === 'Enter') sendAnswer(); });
+loadModels(); loadAuth();
+refreshJobs(); setInterval(refreshJobs, 5000); setInterval(loadAuth, 15000);
+</script>
+</body>
+</html>
