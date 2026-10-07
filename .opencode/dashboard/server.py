@@ -20,11 +20,16 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
-from upload_cv import save_cv, validate_cv_upload
-from profile_skills import load_profile_skills
-
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 HERE = os.path.dirname(os.path.abspath(__file__))
+TOOLS_DIR = os.path.join(ROOT, "tools")
+sys.path.insert(0, TOOLS_DIR)
+
+from upload_cv import save_cv, validate_cv_upload
+from profile_skills import load_profile_skills
+import saved_searches
+import telegram_notify
+
 JOBS_DIR = os.path.join(HERE, "jobs")
 os.makedirs(JOBS_DIR, exist_ok=True)
 
@@ -301,6 +306,54 @@ def handle_upload(body, base_dir):
             "job": public_meta(meta)}
 
 
+def saved_list(base_dir):
+    return {"searches": saved_searches.list_searches(base_dir)}
+
+
+def saved_post(body, base_dir):
+    search = saved_searches.save_search(base_dir, body.get("name") or "",
+                                        body.get("query") or "")
+    return {"search": search}
+
+
+def saved_delete(body, base_dir):
+    return {"deleted": saved_searches.delete_search(base_dir,
+                                                    body.get("id") or "")}
+
+
+def saved_toggle(body, base_dir):
+    return {"ok": saved_searches.set_enabled(base_dir, body.get("id") or "",
+                                             bool(body.get("enabled")))}
+
+
+def telegram_status(base_dir):
+    return {"configured": telegram_notify.load_config(base_dir) is not None}
+
+
+def _telegram_sender(text):
+    config = telegram_notify.load_config(ROOT)
+    if config is None:
+        return {"ok": False, "status": 0, "body": ""}
+    return telegram_notify.send_message(config["token"],
+                                        config["chat_id"], text)
+
+
+def telegram_test(base_dir):
+    if telegram_notify.load_config(base_dir) is None:
+        return {"ok": False,
+                "error": "Sin configurar: rellena TELEGRAM_BOT_TOKEN y "
+                         "TELEGRAM_CHAT_ID en .env (ver TELEGRAM.md)"}
+    text = telegram_notify.build_messages(
+        "Prueba", [{"title": "Mensaje de prueba", "company": "AI Job Search",
+                     "date": "", "portal": "", "url": ""}])[0]
+    res = _telegram_sender(text)
+    if res.get("ok"):
+        return {"ok": True, "error": None}
+    return {"ok": False,
+            "error": "Envío falló (status %s). Revisa el token en TELEGRAM.md."
+                     % res.get("status")}
+
+
 def launch_job(command, args_text="", model=None):
     jid = uuid.uuid4().hex[:8]
     message = build_message(command, args_text)
@@ -550,6 +603,10 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"empty": offers is None, "offers": offers or []})
         elif path == "/api/profile-skills":
             self._json({"skills": load_profile_skills(ROOT)})
+        elif path == "/api/saved-searches":
+            self._json(saved_list(ROOT))
+        elif path == "/api/telegram/status":
+            self._json(telegram_status(ROOT))
         elif path == "/api/report":
             self._json({"exists": os.path.exists(REPORT_PATH)})
         elif path == "/api/settings":
@@ -577,6 +634,18 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": str(exc)}, 400)
             except OSError as exc:
                 return self._json({"error": str(exc)}, 500)
+        elif path == "/api/saved-searches":
+            body = self._body()
+            try:
+                self._json(saved_post(body, ROOT))
+            except ValueError as exc:
+                return self._json({"error": str(exc)}, 400)
+        elif path == "/api/saved-searches/delete":
+            self._json(saved_delete(self._body(), ROOT))
+        elif path == "/api/saved-searches/toggle":
+            self._json(saved_toggle(self._body(), ROOT))
+        elif path == "/api/telegram-test":
+            self._json(telegram_test(ROOT))
         elif path == "/api/settings":
             body = self._body()
             model = (body.get("model") or "").strip()

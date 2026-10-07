@@ -93,6 +93,20 @@
         <small class="mut" id="cvstatus"></small>
       </div>
       <div class="card" style="margin-top:12px">
+        <h2>Búsquedas guardadas</h2>
+        <input id="ssname" type="text" placeholder="Nombre (p. ej. AI Engineer)">
+        <input id="ssquery" type="text" placeholder="Query (p. ej. ai engineer remote)">
+        <button onclick="saveSearch()">💾 Guardar búsqueda</button>
+        <div id="sslist"><small class="mut">sin búsquedas</small></div>
+      </div>
+      <div class="card" style="margin-top:12px">
+        <h2>Telegram</h2>
+        <small class="mut" id="tgstatus">comprobando…</small>
+        <button onclick="telegramTest()">📩 Enviar mensaje de prueba</button>
+        <small class="mut" id="tgresult" style="display:block;margin:-4px 0 8px"></small>
+        <small class="mut">Setup: ver TELEGRAM.md (bot con @BotFather + chat_id + .env). El ciclo corre cada 4 h con la Tarea Programada.</small>
+      </div>
+      <div class="card" style="margin-top:12px">
         <h2>Cuentas / proveedores</h2>
         <div id="auth"><small class="mut">cargando…</small></div>
         <small class="mut" style="display:block;margin-top:8px">
@@ -196,6 +210,60 @@ async function uploadCV() {
     }
     st.textContent = 'Error: ' + e.message;
   }
+}
+async function loadSavedSearches() {
+  const box = document.getElementById('sslist');
+  try {
+    const r = await api('/api/saved-searches');
+    if (!r.searches.length) { box.innerHTML = '<small class="mut">sin búsquedas</small>'; return; }
+    box.innerHTML = r.searches.map(s =>
+      `<div class="job"><b>${esc(s.name)}</b> <small class="mut">${esc(s.query)}</small>
+       <div style="margin-top:4px">
+         <button class="ghost" style="width:auto" onclick="toggleSearch('${s.id}',${!s.enabled})">${s.enabled ? '⏸ pausar' : '▶ activar'}</button>
+         <button class="ghost" style="width:auto" onclick="deleteSearch('${s.id}')">🗑 borrar</button>
+         ${s.last_run ? `<small class="mut">último ciclo: ${esc(s.last_run)}</small>` : '<small class="mut">sin ciclos aún</small>'}
+       </div></div>`).join('');
+  } catch(e) { box.innerHTML = '<small class="mut">error: ' + esc(e.message) + '</small>'; }
+}
+async function saveSearch() {
+  const name = document.getElementById('ssname').value.trim();
+  const query = document.getElementById('ssquery').value.trim();
+  if (!name || !query) { alert('Nombre y query son obligatorios'); return; }
+  try {
+    await api('/api/saved-searches', {method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({name, query})});
+    document.getElementById('ssname').value = '';
+    document.getElementById('ssquery').value = '';
+    loadSavedSearches();
+  } catch(e) { alert('No se pudo guardar: ' + e.message); }
+}
+async function toggleSearch(id, enabled) {
+  await api('/api/saved-searches/toggle', {method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({id, enabled})});
+  loadSavedSearches();
+}
+async function deleteSearch(id) {
+  if (!confirm('¿Borrar esta búsqueda guardada?')) return;
+  await api('/api/saved-searches/delete', {method:'POST',
+    headers:{'Content-Type':'application/json'}, body: JSON.stringify({id})});
+  loadSavedSearches();
+}
+async function loadTelegram() {
+  try {
+    const r = await api('/api/telegram/status');
+    document.getElementById('tgstatus').textContent =
+      r.configured ? '✅ configurado' : '⚠️ sin configurar (ver TELEGRAM.md)';
+  } catch(e) { document.getElementById('tgstatus').textContent = 'error'; }
+}
+async function telegramTest() {
+  const out = document.getElementById('tgresult');
+  out.textContent = 'enviando…';
+  try {
+    const r = await api('/api/telegram-test', {method:'POST'});
+    out.textContent = r.ok ? '✅ enviado — revisa tu Telegram' : '⚠️ ' + r.error;
+  } catch(e) { out.textContent = 'error: ' + e.message; }
 }
 async function launch(command) {
   const args = command === 'apply' ? document.getElementById('url').value.trim() : '';
@@ -359,6 +427,8 @@ async function loadReport() {
 }
 document.getElementById('answer').addEventListener('keydown', e => { if (e.key === 'Enter') sendAnswer(); });
 addLangRow();
+loadSavedSearches();
+loadTelegram();
 loadModels(); loadAuth();
 refreshJobs(); setInterval(refreshJobs, 5000); setInterval(loadAuth, 15000);
 </script>
