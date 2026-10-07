@@ -145,6 +145,10 @@ If the cache is missing or stale, use WebSearch and WebFetch to research, starti
 
 After fresh research, write (or overwrite) `company_research/<normalized-company-name>.json` with the findings per the cache schema, so the next consumer (this command's own next run, or `/interview`) can reuse them.
 
+**Also capture the hiring contact, if one is public.** Look for a recruiter or hiring manager for this specific role in the places the company publishes itself: the posting's own contact line, the company's careers/team page, or a public profile the company links from its site. Record name, role, email, and the `source_url` each fact came from into the cache's `hiring_contact` field. Use **only public sources** — never scrape a private or logged-in profile, and **never infer an email** from a name-plus-domain pattern. If nothing public is listed, set `hiring_contact` to `null` and say so in your report; that is a normal outcome.
+
+When you do have a public hiring contact, draft a short contact message for the user (2-3 sentences, in the candidate's own register per `03-writing-style.md`, naming the role and one concrete reason they are a fit). Draft it only — never send anything.
+
 ### 2. Read Reference Materials (content-critique only)
 Read these reference files — and only these — to ground your critique:
 - `.claude/skills/job-application-assistant/01-candidate-profile.md`

@@ -161,7 +161,7 @@ class TestInterviewWiring(unittest.TestCase):
 
     def test_step_2_cache_paragraph_restates_verification_still_applies(self):
         """New one-line restatement inside the cache-check paragraph itself - distinct
-        from test_step_2_still_requires_verification_before_using_a_claim above, which
+        from test_step_2_still_requires_verification_before_using_above, which
         pins the older, pre-existing 'Verify before using' rule further down. Mads
         flagged this new one-liner as unpinned (PR #349 follow-up)."""
         body = _interview_research_step()
@@ -171,6 +171,52 @@ class TestInterviewWiring(unittest.TestCase):
             "the cache-check paragraph must restate that verification still applies "
             "to a cache hit, not just to fresh research",
         )
+
+
+class TestHiringContact(unittest.TestCase):
+    def setUp(self):
+        self.text = EVALUATION.read_text(encoding="utf-8")
+        self.sections = _sections(self.text, "##")
+        self.cache_body = self.sections.get("Company Research Cache", "")
+
+    def test_checklist_mentions_hiring_contact(self):
+        """The checklist is an h3 under its parent h2, so it is read with the
+        '###' splitter - looking it up in the h2 map silently yields ''."""
+        h3 = _sections(self.text, "###")
+        body = h3.get("Company Research Checklist", "")
+        self.assertNotEqual(body, "", "could not locate the Company Research Checklist")
+        self.assertRegex(body, r"[Hh]iring contact|[Rr]ecruiter")
+
+    def test_cache_schema_includes_hiring_contact(self):
+        self.assertIn("hiring_contact", self.cache_body)
+
+    def test_cache_schema_hiring_contact_has_source_url(self):
+        self.assertIn('"source_url"', self.cache_body)
+
+    def test_cache_schema_hiring_contact_has_email_field(self):
+        self.assertIn('"email"', self.cache_body)
+
+    def test_cache_schema_states_never_infer_emails(self):
+        self.assertRegex(self.cache_body, r"never infer")
+
+    def test_cache_schema_requires_public_source(self):
+        self.assertRegex(self.cache_body, r"public-only|published itself")
+
+    def test_apply_reviewer_captures_hiring_contact(self):
+        body = _apply_research_step()
+        self.assertRegex(body, r"[Hh]iring contact|[Rr]ecruiter")
+
+    def test_apply_reviewer_redacts_contact_message(self):
+        body = _apply_research_step()
+        self.assertRegex(body, r"[Cc]ontact message|[Mm]ensaje de contacto")
+
+    def test_apply_reviewer_only_public_sources(self):
+        body = _apply_research_step()
+        self.assertRegex(body, r"[Pp]ublic|público")
+
+    def test_apply_reviewer_never_infers_emails(self):
+        body = _apply_research_step()
+        self.assertRegex(body, r"[Nn]ever infer|[Nn]unca infer|[Nn]ever guess")
 
 
 if __name__ == "__main__":
