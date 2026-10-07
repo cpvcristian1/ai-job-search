@@ -48,9 +48,7 @@ TELEGRAM_CHAT_ID=<chat_id>
 En PowerShell:
 
 ```powershell
-schtasks /Create /TN "AI Job Search - Telegram" /SC HOURLY /MO 4 ^
-  /TR "python C:\ruta\a\ai-job-search\tools\scheduled_scrape.py" ^
-  /ST 08:00
+schtasks /Create /TN "AI Job Search - Telegram" /SC HOURLY /MO 4 /ST 08:00 /TR "python C:\ruta\a\ai-job-search\tools\scheduled_scrape.py"
 ```
 
 - Sustituye la ruta por la tuya. El script corre el ciclo y sale.
@@ -59,8 +57,7 @@ schtasks /Create /TN "AI Job Search - Telegram" /SC HOURLY /MO 4 ^
 
 ```powershell
 schtasks /Delete /TN "AI Job Search - Telegram" /F
-schtasks /Create /TN "AI Job Search - Telegram" /SC HOURLY /MO 2 ^
-  /TR "python C:\ruta\a\ai-job-search\tools\scheduled_scrape.py" /ST 08:00
+schtasks /Create /TN "AI Job Search - Telegram" /SC HOURLY /MO 2 /ST 08:00 /TR "python C:\ruta\a\ai-job-search\tools\scheduled_scrape.py"
 ```
 
 - En las propiedades de la tarea (GUI: `taskschd.msc`), activa

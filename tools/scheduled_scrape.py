@@ -52,8 +52,10 @@ def _read_seen(base_dir):
 def _write_seen(base_dir, seen):
     path = seen_path(base_dir)
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
         json.dump({"seen": seen}, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, path)
 
 
 def snapshot_keys(base_dir):
@@ -156,16 +158,24 @@ def run_cycle(base_dir, runner=None, sender=None, today=None):
         if not search.get("enabled"):
             continue
         before = snapshot_keys(base_dir)
-        if runner(search, base_dir) != 0:
-            continue
-        summary["runs"] += 1
+        code = runner(search, base_dir)
+        # Tag the diff even on failure: a scrape that died after writing
+        # entries must not lose them to the next run's snapshot. Pending
+        # is still collected and sent - results are results.
         tag_new_entries(base_dir, before, search["id"], today)
+        if code != 0:
+            log_line(base_dir, "scrape termino mal para '%s' (rc=%s); se "
+                     "notifican las novedades ya escritas"
+                     % (search["name"], code))
+        else:
+            summary["runs"] += 1
         seen = _read_seen(base_dir)
         mine = [e for e in seen.values()
                 if isinstance(e, dict) and e.get("query_tag") == search["id"]]
         pending = collect_unnotified(mine)
         if not pending:
-            saved_searches.update_last_run(base_dir, search["id"], today)
+            if code == 0:
+                saved_searches.update_last_run(base_dir, search["id"], today)
             continue
         for start in range(0, len(pending), MAX_BLOCKS):
             chunk = pending[start:start + MAX_BLOCKS]
@@ -180,7 +190,8 @@ def run_cycle(base_dir, runner=None, sender=None, today=None):
                 log_line(base_dir, "envio fallo para '%s' (status=%s); se "
                          "reintenta el ciclo siguiente"
                          % (search["name"], res.get("status")))
-        saved_searches.update_last_run(base_dir, search["id"], today)
+        if code == 0:
+            saved_searches.update_last_run(base_dir, search["id"], today)
     return summary
 
 

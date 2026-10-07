@@ -82,6 +82,14 @@ class BuildMessagesCase(unittest.TestCase):
                                      "url": None}])
         self.assertIn("sin link", msgs[0])
 
+    def test_build_messages_uses_posted_date(self):
+        """Real seen_jobs entries carry posted_date (no 'date' key) - the
+        notification must show it, not fall back to 'sin fecha'."""
+        msgs = build_messages("S", [{"title": "J", "company": "C",
+                                     "posted_date": "2026-09-30",
+                                     "portal": "p", "url": "u"}])
+        self.assertIn("2026-09-30", msgs[0])
+
     def test_build_messages_passes_hostile_title_verbatim(self):
         title = "<script>alert('x')</script> BONUS \x07"
         msgs = build_messages("S", [{"title": title, "company": "C",

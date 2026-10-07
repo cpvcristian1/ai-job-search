@@ -30,8 +30,10 @@ def _load(base_dir):
 def _write(base_dir, searches):
     path = _path(base_dir)
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
         json.dump({"searches": searches}, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, path)
 
 
 def list_searches(base_dir):

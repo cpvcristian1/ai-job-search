@@ -178,6 +178,50 @@ class ScheduledCase(unittest.TestCase):
         self.assertIn("429", log)
         self.assertNotIn("secreto123", log)
 
+    def test_seen_writes_are_atomic_no_tmp_left(self):
+        self._config()
+        save_search(self.base(), "Q", "query")
+        leftover = self.tmp / "job_scraper" / "seen_jobs.json.tmp"
+        leftover.parent.mkdir(parents=True, exist_ok=True)
+        leftover.write_text("garbage", encoding="utf-8")
+
+        def runner(search, base_dir):
+            state = json.loads(seen_path(base_dir).read_text(
+                encoding="utf-8")) if seen_path(base_dir).exists() \
+                else {"seen": {}}
+            state["seen"]["new-1"] = job_entry()
+            seen_path(base_dir).write_text(
+                json.dumps(state, ensure_ascii=False), encoding="utf-8")
+            return 0
+
+        sched.run_cycle(self.base(), runner=runner, sender=self.sender,
+                        today="2026-10-07")
+        self.assertFalse(leftover.exists())
+
+    def test_runner_failure_still_tags_and_sends(self):
+        """A scrape that dies after writing entries must not lose them:
+        the diff is tagged (and pending sent) even on non-zero exit."""
+        self._config()
+        s = save_search(self.base(), "AI Engineer", "ai engineer")
+
+        def runner(search, base_dir):
+            state = json.loads(seen_path(base_dir).read_text(
+                encoding="utf-8")) if seen_path(base_dir).exists() \
+                else {"seen": {}}
+            state["seen"]["new-1"] = job_entry(title="Survivor")
+            seen_path(base_dir).write_text(
+                json.dumps(state, ensure_ascii=False), encoding="utf-8")
+            return 1  # opencode failed mid-run
+
+        summary = sched.run_cycle(self.base(), runner=runner,
+                                  sender=self.sender, today="2026-10-07")
+        self.assertEqual(summary["runs"], 0)
+        self.assertEqual(summary["notified"], 1)
+        state = json.loads(seen_path(self.base()).read_text(
+            encoding="utf-8"))
+        self.assertEqual(state["seen"]["new-1"]["query_tag"], s["id"])
+        self.assertIn("Survivor", self.sent[0])
+
 
 if __name__ == "__main__":
     unittest.main()

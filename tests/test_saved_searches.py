@@ -82,6 +82,16 @@ class SavedSearchesCase(unittest.TestCase):
         b = save_search(self.base(), "Two", "q2")
         self.assertNotEqual(a["id"], b["id"])
 
+    def test_writes_are_atomic_no_tmp_left(self):
+        """Torn writes must not wipe state: writers go through tmp+replace."""
+        save_search(self.base(), "A", "q")
+        leftover = self.tmp / "job_scraper" / "saved_searches.json.tmp"
+        leftover.parent.mkdir(parents=True, exist_ok=True)
+        leftover.write_text("garbage", encoding="utf-8")
+        save_search(self.base(), "B", "q2")
+        self.assertFalse(leftover.exists())
+        self.assertEqual(len(list_searches(self.base())), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

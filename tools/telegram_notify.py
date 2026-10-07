@@ -61,7 +61,7 @@ def send_message(token, chat_id, text, api_base=TELEGRAM_API):
 
 def _block(entry):
     url = entry.get("url") or "sin link"
-    date = entry.get("date") or "sin fecha"
+    date = (entry.get("posted_date") or entry.get("date")) or "sin fecha"
     portal = entry.get("portal") or "?"
     title = entry.get("title") or "(sin título)"
     company = entry.get("company") or "(sin empresa)"

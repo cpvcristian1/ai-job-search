@@ -34,6 +34,13 @@ class GuideCase(unittest.TestCase):
         for needle in ("401", "429", "encendido"):
             self.assertIn(needle, text)
 
+    def test_guide_commands_are_valid_powershell(self):
+        """cmd.exe's ^ continuation does not work in PowerShell: the guide
+        must use single-line or backtick-continued commands."""
+        text = GUIDE.read_text(encoding="utf-8")
+        self.assertNotRegex(text, r"\s\^\s*$|\^", 
+                            "cmd.exe continuation ^ is invalid in PowerShell")
+
 
 if __name__ == "__main__":
     unittest.main()
