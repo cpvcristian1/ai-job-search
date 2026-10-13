@@ -1,7 +1,11 @@
 import io
+import json
+import tempfile
 import unittest
 from contextlib import redirect_stderr
+from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from salary_lookup import format_entry
 from tools.convert_salary_excel import (
@@ -500,3 +504,49 @@ class CompoundCategoryPairingTests(unittest.TestCase):
             companies[0]["categories"]["salary_index"],
             {"index": 1234.56},
         )
+
+
+class AtomicWriteTests(unittest.TestCase):
+    def test_main_writes_valid_json_and_leaves_no_temp_files(self):
+        """main() must produce a valid, complete JSON file and leave no temp files."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmpdir = Path(tmpdir)
+            excel_path = tmpdir / "test.xlsx"
+            output_path = tmpdir / "salary_data.json"
+
+            # Create a minimal Excel file
+            try:
+                import openpyxl
+                wb = openpyxl.Workbook()
+                ws = wb.active
+                ws.append(["Company", "City", "Salary Index"])
+                ws.append(["Test Corp", "Copenhagen", 105.5])
+                wb.save(str(excel_path))
+                wb.close()
+            except ImportError:
+                self.skipTest("openpyxl not available")
+
+            # Run main() with mocked argv
+            with patch("sys.argv", [
+                "convert_salary_excel.py",
+                str(excel_path),
+                "--output", str(output_path),
+                "--source", "Test Source",
+                "--baseline", "100",
+            ]):
+                from tools.convert_salary_excel import main
+                main()
+
+            # (a) JSON is valid and complete
+            self.assertTrue(output_path.exists(), "Output JSON file was not created")
+            with open(output_path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            self.assertIn("metadata", data)
+            self.assertIn("companies", data)
+            self.assertEqual(data["metadata"]["source"], "Test Source")
+            self.assertEqual(len(data["companies"]), 1)
+            self.assertEqual(data["companies"][0]["company"], "Test Corp")
+
+            # (b) No temp files left behind
+            temp_files = list(tmpdir.glob("*.tmp"))
+            self.assertEqual(temp_files, [], f"Temp files left behind: {temp_files}")

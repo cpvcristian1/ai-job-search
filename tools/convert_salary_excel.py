@@ -26,9 +26,11 @@ with paired count/index columns per category, it groups them automatically.
 """
 
 import json
+import os
 import sys
 import argparse
 import re
+import tempfile
 from pathlib import Path
 
 try:
@@ -403,8 +405,14 @@ def main():
         "companies": all_companies,
     }
 
-    with open(output_path, "w", encoding="utf-8") as f:
-        json.dump(output, f, ensure_ascii=False, indent=2)
+    fd, tmp = tempfile.mkstemp(dir=str(output_path.parent), prefix=".salary_data.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(output, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, output_path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
 
     print(f"\nDone! Wrote {len(all_companies)} company entries to {output_path}")
 
