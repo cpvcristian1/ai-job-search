@@ -41,8 +41,15 @@ def load_config(base_dir):
     return {"token": token, "chat_id": chat_id}
 
 
+def _validate_api_base(api_base):
+    """Ensure api_base is exactly https://api.telegram.org (ignoring trailing slash)."""
+    if api_base.rstrip("/") != TELEGRAM_API:
+        raise ValueError("api_base must be https://api.telegram.org, got: %r" % api_base)
+
+
 def send_message(token, chat_id, text, api_base=TELEGRAM_API):
     """POST one message to the Bot API. Returns {"ok": bool, "status": int, "body": str}."""
+    _validate_api_base(api_base)
     url = "%s/bot%s/sendMessage" % (api_base.rstrip("/"), token)
     payload = json.dumps({"chat_id": chat_id, "text": text}).encode("utf-8")
     req = urllib.request.Request(

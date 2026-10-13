@@ -25,10 +25,48 @@ Exit 0 = the retry may proceed. Exit 1 = do not retry; go to escalation step 3.
 """
 
 import re, subprocess, sys
+from ipaddress import ip_address, ip_network, IPv4Address, IPv6Address
 from urllib.parse import urlsplit, unquote
 
 BROWSER = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
            '(KHTML, like Gecko) Chrome/127.0.0.0 Safari/537.36')
+
+# Reserved ranges and addresses that must be rejected for security.
+_RESERVED = {
+    "loopback": ("127.0.0.1", "::1"),
+    "rfc1918": ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"),
+    "link_local": "169.254.0.0/16",
+    "ipv6_link_local": "fe80::/10",
+}
+
+
+def _reject_reserved_host(url: str) -> None:
+    """Resolve the host from url and raise if it is a reserved address."""
+    parts = urlsplit(url)
+    host = parts.hostname
+    if not host:
+        return
+    try:
+        addr = ip_address(host)
+    except ValueError:
+        return  # not an IP address, skip
+    # Loopback
+    if addr.is_loopback:
+        raise ValueError("Loopback host rejected: %s" % host)
+    # RFC 1918 private
+    if not isinstance(addr, IPv4Address):
+        # IPv6 link-local
+        if addr.version == 6 and addr.ipv6_link_local:
+            raise ValueError("IPv6 link-local host rejected: %s" % host)
+    else:
+        # IPv4 RFC1918 ranges
+        for rng in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"):
+            if addr in ip_network(rng):
+                raise ValueError("RFC1918 private host rejected: %s" % host)
+        # IPv4 link-local 169.254/16
+        if addr in ip_network("169.254.0.0/16"):
+            raise ValueError("Link-local host rejected: %s" % host)
+
 
 def _fetch(url, ua):
     """curl, not urllib: some hosts (jobup.ch) hang urllib indefinitely while
@@ -140,6 +178,7 @@ def allowed(text, agent, path):
     return True if best_len < 0 else best_allow
 
 def gate(url):
+    _reject_reserved_host(url)
     parts = urlsplit(url)
     path = unquote(parts.path) or '/'
     if parts.query:

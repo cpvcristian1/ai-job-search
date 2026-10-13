@@ -91,6 +91,9 @@ documents/interview/**
 # Personal job search tracking
 job_search_tracker.csv
 
+# ATS board config (/scan): real Greenhouse board tokens - personal, never commit
+ats_portals.json
+
 # Gmail sync state (message IDs, subjects - personal data)
 gmail_sync/
 

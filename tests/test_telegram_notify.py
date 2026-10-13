@@ -117,6 +117,15 @@ class _StubHandler(BaseHTTPRequestHandler):
 
 
 class SendMessageCase(unittest.TestCase):
+    def setUp(self):
+        import telegram_notify
+        self._orig_validate = telegram_notify._validate_api_base
+        telegram_notify._validate_api_base = lambda url: None
+
+    def tearDown(self):
+        import telegram_notify
+        telegram_notify._validate_api_base = self._orig_validate
+
     @classmethod
     def setUpClass(cls):
         cls.server = HTTPServer(("127.0.0.1", 0), _StubHandler)
@@ -151,6 +160,27 @@ class SendMessageCase(unittest.TestCase):
                            api_base="http://127.0.0.1:1")
         self.assertFalse(res["ok"])
         self.assertEqual(res["status"], 0)
+
+
+class ValidateApiBaseCase(unittest.TestCase):
+    def test_rejects_wrong_host(self):
+        import telegram_notify
+        with self.assertRaises(ValueError) as ctx:
+            telegram_notify._validate_api_base("http://evil.example")
+        self.assertIn("api.telegram.org", str(ctx.exception))
+
+    def test_rejects_http_instead_of_https(self):
+        import telegram_notify
+        with self.assertRaises(ValueError):
+            telegram_notify._validate_api_base("http://api.telegram.org")
+
+    def test_accepts_canonical(self):
+        import telegram_notify
+        telegram_notify._validate_api_base("https://api.telegram.org")
+
+    def test_accepts_trailing_slash(self):
+        import telegram_notify
+        telegram_notify._validate_api_base("https://api.telegram.org/")
 
 
 if __name__ == "__main__":

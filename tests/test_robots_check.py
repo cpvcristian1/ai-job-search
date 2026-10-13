@@ -442,5 +442,35 @@ class TestNonAsciiCurlOutput(unittest.TestCase):
 
 
 
+class TestRejectReservedHost(unittest.TestCase):
+    def test_rejects_loopback_ipv4(self):
+        import robots_check
+        with self.assertRaises(ValueError):
+            robots_check._reject_reserved_host("http://127.0.0.1/robots.txt")
+
+    def test_rejects_loopback_ipv6(self):
+        import robots_check
+        with self.assertRaises(ValueError):
+            robots_check._reject_reserved_host("http://[::1]/robots.txt")
+
+    def test_rejects_private_192_168(self):
+        import robots_check
+        with self.assertRaises(ValueError):
+            robots_check._reject_reserved_host("http://192.168.1.1/robots.txt")
+
+    def test_rejects_link_local_169_254(self):
+        import robots_check
+        with self.assertRaises(ValueError):
+            robots_check._reject_reserved_host("http://169.254.169.254/latest/meta-data")
+
+    def test_allows_public_host(self):
+        import robots_check
+        robots_check._reject_reserved_host("https://example.com/robots.txt")
+
+    def test_allows_hostname_not_ip(self):
+        import robots_check
+        robots_check._reject_reserved_host("http://localhost.example.com/robots.txt")
+
+
 if __name__ == "__main__":
     unittest.main()
