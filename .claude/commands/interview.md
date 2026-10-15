@@ -4,15 +4,29 @@ You are preparing the user for a real, scheduled interview on one of their appli
 
 `/apply` optimizes what the company reads; `/interview` optimizes what the company hears. The bridge between them is consistency: the interviewer has read the submitted CV and cover letter, so everything prepared here must match what those documents claim.
 
-Follow these steps **in order**.
+## Dispatcher
+
+**Usage:**
+- `/interview` - show this help and proceed with interactive context setup
+- `/interview plan` - show planning mode (delegated to `interview-plan.md`)
+- `/interview practice` - show practice mode (delegated to `interview-practice.md`)
+- `/interview debrief` - show debrief mode (delegated to `interview-debrief.md`)
+- `/interview redflag` - show redflag mode (delegated to `interview-redflag.md`)
+
+**If no argument or an unrecognized argument:** The command shows this help and proceeds with Step 0 below (interactive company/role resolution).
+
+**If argument is `plan`, `practice`, `debrief`, or `redflag`:** The command delegates to the corresponding mode file. Each mode produces its own output format and follows its own step sequence. The STAR logic and consistency rules remain applicable within each mode.
 
 ---
 
 ## Step 0: Parse Input
 
-`$ARGUMENTS` may contain a company name (optionally with a role), e.g. `/interview acme`.
+$ARGUMENTS may contain a company name (optionally with a role), e.g. `/interview acme`.
 
-- **With an argument:** match against `job_search_tracker.csv` rows (case-insensitive on company, then role). One match → proceed. Several → list and ask. None → this application isn't tracked; suggest `/outcome <company>` to register it first, or accept the posting and role details directly if the user wants to prep anyway.
+- **With an argument that is a recognized dispatch mode** (`plan`, `practice`, `debrief`, `redflag`): delegate to that mode's step sequence and stop. The mode file's Step 0 handles its own context loading.
+
+- **With an argument that is a company name** (optionally with a role): match against `job_search_tracker.csv` rows (case-insensitive on company, then role). One match → proceed. Several → list and ask. None → this application isn't tracked; suggest `/outcome <company>` to register it first, or accept the posting and role details directly if the user wants to prep anyway.
+
 - **Without an argument:** list tracker rows whose status suggests a live process — an open status per the **Tracker status vocabulary** in `/outcome` (`interview`, `offer`, or recently `applied`; `drafted` is open but nothing was sent, so it never qualifies) — and ask which one. If the tracker is empty, ask for the company, role, and posting.
 
 v1 preps for a **specific application**. Generic no-target practice is out of scope - if asked, prep against a real tracked application instead.

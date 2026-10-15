@@ -1,0 +1,10 @@
+{
+  "boards": [
+    {
+      "company": "Example Remote Co",
+      "token": "example",
+      "provider": "greenhouse",
+      "note": "Replace with a real Greenhouse board token. Find it in the embed URL: https://boards.greenhouse.io/embed/job_board?for=<token>"
+    }
+  ]
+}
