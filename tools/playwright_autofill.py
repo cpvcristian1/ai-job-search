@@ -23,7 +23,7 @@ from pathlib import Path
 _PLAYWRIGHT_AVAILABLE = False
 try:
     if importlib.util.find_spec("playwright") is not None:
-        from playwright.sync_api import Browser, Page, Playwright, sync_playwright
+        from playwright.sync_api import Browser, Page, sync_playwright
         _PLAYWRIGHT_AVAILABLE = True
 except Exception:
     _PLAYWRIGHT_AVAILABLE = False
@@ -33,109 +33,153 @@ except Exception:
 # Helpers
 # ---------------------------------------------------------------------------
 
+# A bare <input> is a text field per the HTML spec; these are the types that
+# carry user-typed text and therefore get a generated response.
+_TEXT_LIKE_INPUT_TYPES = {
+    "text", "email", "number", "search", "password", "tel", "url",
+    "date", "month", "week", "time",
+}
+
+
+def _escape_attr_value(value: str) -> str:
+    """Escape a string for use inside a CSS attribute-selector value.
+
+    Literal newlines are legal in an HTML id/name but invalid inside a CSS
+    string, so they are escaped too.
+    """
+    return (
+        value.replace("\\", "\\\\")
+        .replace('"', '\\"')
+        .replace("\n", "\\n")
+        .replace("\r", "\\r")
+    )
+
+
+def _attr_selector(tag: str, attr: str, value: str) -> str:
+    """Attribute selector that no id/name can break (dots, colons, quotes...)."""
+    return '%s[%s="%s"]' % (tag, attr, _escape_attr_value(value))
+
+
+def _count_with_attr(tag: str, attr: str, value: str, all_of_tag: list) -> int:
+    """How many <tag> elements carry attr="value", across the COMPLETE list.
+
+    Must include non-extracted elements (input[type=hidden], disabled...):
+    a selector that matches two of them makes Playwright raise a strict-mode
+    violation, which aborts the whole autofill run.
+    """
+    return sum(1 for el in all_of_tag if (el.get_attribute(attr) or "") == value)
+
+
+def _selector_for(tag: str, el, index: int, all_of_tag: list) -> str:
+    """Report selector for `el`, the `index`-th <tag> in the page.
+
+    Prefers id, then name, but only when that attribute value is unique across
+    EVERY <tag> on the page. Otherwise falls back to DOM position. Used only
+    for the report and the responses-dict keys; filling goes through the
+    ElementHandle, so a duplicated id/name can never abort the run.
+    """
+    _id = el.get_attribute("id") or ""
+    if _id and _count_with_attr(tag, "id", _id, all_of_tag) == 1:
+        return _attr_selector(tag, "id", _id)
+    _name = el.get_attribute("name") or ""
+    if _name and _count_with_attr(tag, "name", _name, all_of_tag) == 1:
+        return _attr_selector(tag, "name", _name)
+    return "%s >> nth=%d" % (tag, index)
+
+
 def _extract_fields(page: Page) -> list[dict]:
-    """Return every interactive field on the page with its selector and type."""
+    """Return every interactive field on the page with its selector and type.
+
+    Each field also carries its ElementHandle: filling uses the handle, never
+    the text selector, so duplicate ids/names and a DOM that mutates between
+    extraction and fill cannot make us touch the wrong element (or raise a
+    strict-mode violation). Playwright handles exist for input, textarea and
+    select, so no type needs the selector path.
+    """
     fields: list[dict] = []
 
-    # Inputs (text, email, number, search, password, tel, url, date, month, week, time, month)
-    for input_el in page.query_selector_all(
-        'input[type="text"], input[type="email"], input[type="number"], '
-        'input[type="search"], input[type="password"], input[type="tel"], '
-        'input[type="url"], input[type="date"], input[type="month"], '
-        'input[type="week"], input[type="time"]'
-    ):
-        tag_name = input_el.get_attribute("tag_name") or "input"
-        field_type = input_el.get_attribute("type") or "text"
-        name = input_el.get_attribute("name") or ""
-        placeholder = input_el.get_attribute("placeholder") or ""
-        value = input_el.get_attribute("value") or ""
-        readonly = input_el.get_attribute("readonly")
-        disabled = input_el.get_attribute("disabled")
-
-        if disabled:
+    # One full query per tag: uniqueness must count every element of that tag,
+    # including the ones filtered out below (hidden/disabled/readonly).
+    inputs = page.query_selector_all("input")
+    for index, input_el in enumerate(inputs):
+        field_type = (input_el.get_attribute("type") or "text").strip().lower()
+        if field_type not in _TEXT_LIKE_INPUT_TYPES:
+            continue
+        if input_el.get_attribute("disabled") is not None:
+            continue
+        # A valueless boolean attr (readonly, disabled) returns "" from
+        # get_attribute, so test for presence, not truthiness.
+        if input_el.get_attribute("readonly") is not None:
+            # fill() on a readonly input times out and aborts the whole run.
             continue
 
-        _id = input_el.get_attribute("id") or ""
-        _name = input_el.get_attribute("name") or ""
-        if _id:
-            selector = "#" + _id
-        elif _name:
-            selector = 'input[name="%s"]' % _name
-        else:
-            selector = "input"
+        selector = _selector_for("input", input_el, index, inputs)
         fields.append(
             {
                 "selector": selector,
+                "handle": input_el,
                 "type": f"input[{field_type}]",
-                "name": name,
-                "placeholder": placeholder,
-                "value": value,
-                "readonly": readonly,
+                "name": input_el.get_attribute("name") or "",
+                "placeholder": input_el.get_attribute("placeholder") or "",
+                "value": input_el.get_attribute("value") or "",
             }
         )
 
     # Textareas
-    for textarea_el in page.query_selector_all("textarea"):
-        _id = textarea_el.get_attribute("id") or ""
-        _name = textarea_el.get_attribute("name") or ""
-        if _id:
-            selector = "#" + _id
-        elif _name:
-            selector = 'textarea[name="%s"]' % _name
-        else:
-            selector = "textarea"
-        name = textarea_el.get_attribute("name") or ""
-        placeholder = textarea_el.get_attribute("placeholder") or ""
-        value = textarea_el.get_attribute("value") or ""
-        disabled = textarea_el.get_attribute("disabled")
-
-        if disabled:
+    textareas = page.query_selector_all("textarea")
+    for index, textarea_el in enumerate(textareas):
+        if textarea_el.get_attribute("disabled") is not None:
+            continue
+        if textarea_el.get_attribute("readonly") is not None:
             continue
 
+        selector = _selector_for("textarea", textarea_el, index, textareas)
         fields.append(
             {
                 "selector": selector,
+                "handle": textarea_el,
                 "type": "textarea",
-                "name": name,
-                "placeholder": placeholder,
-                "value": value,
-                "readonly": None,
+                "name": textarea_el.get_attribute("name") or "",
+                "placeholder": textarea_el.get_attribute("placeholder") or "",
+                "value": textarea_el.get_attribute("value") or "",
             }
         )
 
     # Selects/requires
-    for select_el in page.query_selector_all("select"):
-        _id = select_el.get_attribute("id") or ""
-        _name = select_el.get_attribute("name") or ""
-        if _id:
-            selector = "#" + _id
-        elif _name:
-            selector = 'select[name="%s"]' % _name
-        else:
-            selector = "select"
-        name = select_el.get_attribute("name") or ""
-        options: list[str] = []
-        for opt in select_el.query_selector_all("option"):
-            attr_value = opt.get_attribute("value")
-            if attr_value is None:
-                attr_value = ""
-            if not attr_value.strip():
-                continue
-            opt_label = (opt.text_content() or attr_value or "").strip()
-            if not opt_label:
-                continue
-            options.append(opt_label)
-        disabled = select_el.get_attribute("disabled")
-
-        if disabled:
+    selects = page.query_selector_all("select")
+    for index, select_el in enumerate(selects):
+        if select_el.get_attribute("disabled") is not None:
             continue
+
+        selector = _selector_for("select", select_el, index, selects)
+        options: list[str] = []
+        option_value_by_label: dict[str, str | None] = {}
+        for opt in select_el.query_selector_all("option"):
+            opt_label = (opt.text_content() or "").strip()
+            if not opt_label:
+                # No visible text: select_option(label=...) can never match it.
+                continue
+            attr_value = opt.get_attribute("value")
+            if attr_value is not None and not attr_value.strip():
+                # The placeholder option ("-- Select --"), never a real answer.
+                continue
+            # The DOM collapses internal whitespace runs in a label; the value
+            # attribute does not, so prefer it whenever the option has one.
+            options.append(opt_label)
+            # setdefault, not assignment: with a duplicated label the FIRST
+            # <option> wins, which is what select_option(label=...) selects in
+            # the browser. Last-wins would pick a different option than the one
+            # the fallback selects.
+            option_value_by_label.setdefault(opt_label, attr_value)
 
         fields.append(
             {
                 "selector": selector,
+                "handle": select_el,
                 "type": "select",
-                "name": name,
+                "name": select_el.get_attribute("name") or "",
                 "options": options,
+                "option_value_by_label": option_value_by_label,
             }
         )
 
@@ -163,7 +207,8 @@ def _generate_responses(fields: list[dict], context: dict | None = None) -> dict
         placeholder = (f.get("placeholder") or "").lower()
         name = (f.get("name") or "").lower()
 
-        if field_type in ("input[text]", "input[email]", "input[url]", "input[tel]", "textarea"):
+        if field_type in ("input[text]", "input[email]", "input[url]", "input[tel]",
+                          "input[search]", "textarea"):
             if "nombre" in placeholder or "nombre" in name:
                 responses[selector] = "Juan Pérez"
             elif "email" in placeholder or "email" in name:
@@ -189,32 +234,110 @@ def _generate_responses(fields: list[dict], context: dict | None = None) -> dict
                 responses[selector] = f["options"][0] if f.get("options") else ""
 
         else:
-            # number, date, etc. – leave empty or set a default
+            # number and friends stay blank on purpose: pre-existing behaviour.
+            # ponytail: add real numeric/date synthesis when a form needs it.
             responses[selector] = ""
 
     return responses
 
 
-def _fill_field(field: dict, response: str, page: Page) -> None:
-    """Fill a single field by its selector with the given response text."""
-    selector = field["selector"]
-    field_type = field["type"]
+# ElementHandle predicates are used when the installed Playwright has them;
+# the attribute check is the fallback because it exists in every version.
+# Playwright 1.63 ships is_disabled() but has no is_readonly().
+_GUARD_PREDICATES = (("disabled", "is_disabled"), ("readonly", "is_readonly"))
 
-    if not response or not response.strip():
+
+def _unfillable_reason(handle) -> tuple[str, str]:
+    """Return ("disabled"|"readonly"|"", how) when the handle cannot be filled.
+
+    Re-checked at fill time, not only at extraction: a field that was enabled
+    when the page was scanned can turn disabled/readonly before we reach it,
+    and fill() would then burn ~30s of actionability waiting before raising.
+    """
+    if handle is None:
+        return "", ""
+    for attr, predicate in _GUARD_PREDICATES:
+        method = getattr(handle, predicate, None)
+        if callable(method):
+            if method():
+                return attr, f"{predicate}()"
+        elif handle.get_attribute(attr) is not None:
+            return attr, f'get_attribute("{attr}")'
+    return "", ""
+
+
+def _fill_field(field: dict, response: str) -> None:
+    """Fill a single field with the given response text.
+
+    Always through the ElementHandle captured at extraction time: immune to
+    duplicate ids/names and to the DOM mutating between extraction and fill.
+    A handle detached from the DOM raises from fill(); callers isolate that.
+    """
+    field_type = field["type"]
+    handle = field["handle"]
+    text = response.strip()
+
+    if not text:
         # Skip empty responses – leave the field blank (visible intent)
         return
 
     if "select" in field_type:
-        # Click the select to open, then select by visible text
-        page.click(selector)
-        page.wait_for_timeout(100)  # small delay for dropdown to open
-        # Select the matching option
-        if response.strip():
-            page.select_option(selector, label=response.strip())
+        # The value attribute survives whitespace; the label does not.
+        value = (field.get("option_value_by_label") or {}).get(text)
+        if value:
+            handle.select_option(value=value)
+        else:
+            handle.select_option(label=text)
         return
 
     # For input/textarea: fill the value
-    page.fill(selector, response)
+    handle.fill(response)
+
+
+def _fill_fields(fields: list[dict], responses: dict) -> dict:
+    """Fill every field, isolating each failure. Never raises.
+
+    One detached or newly readonly element must leave the remaining fields
+    filled instead of aborting the whole run and reporting zero.
+    """
+    filled_details: list[dict] = []
+    failed_details: list[dict] = []
+    skipped_details: list[dict] = []
+
+    for field in fields:
+        selector = field["selector"]
+        field_type = field["type"]
+        response = responses.get(selector, "")
+
+        reason, how = _unfillable_reason(field.get("handle"))
+        if reason:
+            skipped_details.append(
+                {"selector": selector, "type": field_type, "reason": f"{reason} via {how}"}
+            )
+            continue
+
+        try:
+            _fill_field(field, response)
+        except Exception as exc:
+            failed_details.append(
+                {"selector": selector, "type": field_type, "error": str(exc)}
+            )
+            continue
+
+        if response and response.strip():
+            filled_details.append(
+                {
+                    "selector": selector,
+                    "type": field_type,
+                    "response": response.strip()[:80],  # truncate for summary
+                }
+            )
+
+    return {
+        "filled_details": filled_details,
+        "failed_details": failed_details,
+        "skipped_details": skipped_details,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -239,6 +362,11 @@ def autofill_form(url: str, model_callable=None, output_dir: Path | None = None)
       - "screenshot": path to the PNG captured
       - "summary": human-readable summary of what was filled
       - "status": "ok" | "error"
+      - "filled_details": list[dict] with "selector", "type", "response"
+      - "failed_details": list[dict] with "selector", "type", "error"
+      - "skipped_details": list[dict] with "selector", "type", "reason";
+        a field that turns disabled/readonly between extraction and fill
+        lands here with e.g. "disabled via is_disabled()" as reason
 
     Never presses submit. The form is left ready for manual review/submit.
     """
@@ -254,6 +382,8 @@ def autofill_form(url: str, model_callable=None, output_dir: Path | None = None)
             "summary": "Error during auto-fill: playwright not installed",
             "status": "error",
             "filled_details": [],
+            "failed_details": [],
+            "skipped_details": [],
         }
 
     with sync_playwright() as p:
@@ -265,34 +395,18 @@ def autofill_form(url: str, model_callable=None, output_dir: Path | None = None)
 
             # 1. Extract all interactive fields
             fields = _extract_fields(page)
-            fields_filled = 0
-            filled_details: list[dict] = []
 
             # 2. Generate responses
             responses = _generate_responses(fields, context={})
 
-            # 3. Fill each field (stop before submit)
-            for field in fields:
-                selector = field["selector"]
-                field_type = field["type"]
-
-                # Skip if this is a submit button or we shouldn't fill it
-                if field_type == "input[type=submit]" or field_type == "button[type=submit]":
-                    # Do NOT fill or click submit – this is the stop point
-                    break
-
-                response = responses.get(selector, "")
-                _fill_field(field, response, page)
-
-                if response and response.strip():
-                    fields_filled += 1
-                    filled_details.append(
-                        {
-                            "selector": selector,
-                            "type": field_type,
-                            "response": response.strip()[:80],  # truncate for summary
-                        }
-                    )
+            # 3. Fill each extracted field. Nothing here can press submit:
+            # buttons never enter _extract_fields (only text-ish inputs,
+            # textareas and selects do), so that list is the real stop point.
+            # A single bad element must not abort the run: _fill_fields
+            # isolates per-field failures and never raises.
+            report = _fill_fields(fields, responses)
+            filled_details = report["filled_details"]
+            fields_filled = len(filled_details)
 
             # 4. Capture screenshot
             screenshot_path: str = ""
@@ -318,6 +432,19 @@ def autofill_form(url: str, model_callable=None, output_dir: Path | None = None)
             else:
                 summary_parts.append("No fields were filled (all responses were empty or skipped).")
 
+            if report["skipped_details"]:
+                summary_parts.append(
+                    "Skipped (disabled/readonly at fill time): " + "; ".join(
+                        f"{d['selector']} ({d['reason']})" for d in report["skipped_details"]
+                    )
+                )
+            if report["failed_details"]:
+                summary_parts.append(
+                    "Failed to fill (run continued): " + "; ".join(
+                        f"{d['selector']} → {d['error']}" for d in report["failed_details"]
+                    )
+                )
+
             summary_parts.append(
                 "NOTE: Form is left intact – no submit was pressed. "
                 "Manual review and submit required."
@@ -331,6 +458,8 @@ def autofill_form(url: str, model_callable=None, output_dir: Path | None = None)
                 "summary": "\n".join(summary_parts),
                 "status": "ok",
                 "filled_details": filled_details,
+                "failed_details": report["failed_details"],
+                "skipped_details": report["skipped_details"],
             }
 
             return result
@@ -345,6 +474,8 @@ def autofill_form(url: str, model_callable=None, output_dir: Path | None = None)
                 "summary": f"Error during auto-fill: {exc}",
                 "status": "error",
                 "filled_details": [],
+                "failed_details": [],
+                "skipped_details": [],
             }
         finally:
             browser.close()
