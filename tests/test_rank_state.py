@@ -253,6 +253,97 @@ class Sweep(RankStateCase):
         self.assertEqual(self.read_state()["past"]["status"], "ranked")
 
 
+class RepostExclusion(RankStateCase):
+    """A repost is the same role coming back around, not a new offer.
+
+    detect_reposts.py owns the arithmetic; these pin that `candidates` actually
+    routes it into selection - the plan's "/rank excludes it from the queue"
+    promise - and that it only fires where the module itself would fire: no
+    suspicion-based exclusion of undated entries, and ghosts stay in the queue
+    because they prove nothing about the role being re-advertised.
+    """
+
+    def reposted(self, **over):
+        base = {
+            "title": "Data Analyst",
+            "company": "Acme",
+            "url": "https://example.com/acme/11111",
+            "portal": "jobindex",
+            "posted_date": "2026-01-10",
+            "status": "ranked",
+        }
+        base.update(over)
+        return base
+
+    def test_repost_never_enters_the_queue(self):
+        self.write_state(
+            {
+                "old": self.reposted(),
+                "again": self.reposted(
+                    url="https://example.com/acme/22222",
+                    posted_date="2026-09-15",
+                    status="new",
+                    title="Data Analyst (m/w/f) Copenhagen",
+                ),
+                "fresh": entry(title="Site Reliability Engineer"),
+            }
+        )
+        out = self.run_tool("candidates", "--tracker", str(self.tmp / "none.csv"))
+        self.assertEqual(
+            [row["key"] for row in out["selected"]],
+            ["fresh"],
+            "the same company+role re-posted months apart must not be scored as new",
+        )
+        self.assertEqual(out["eligible"], 1)
+        self.assertEqual(out["deferred"], 0)
+        self.assertEqual(
+            [row["key"] for row in out["excluded_reposts"]], ["again"]
+        )
+        row = out["excluded_reposts"][0]
+        self.assertEqual(row["company"], "Acme")
+        self.assertEqual(row["url"], "https://example.com/acme/22222")
+        self.assertIn("2026-01-10", row["reason"])
+        self.assertIn("2026-09-15", row["reason"])
+        self.assertEqual(row["gap_days"], 248)
+
+    def test_dates_too_close_together_are_not_a_repost(self):
+        self.write_state(
+            {
+                "old": self.reposted(),
+                "again": self.reposted(
+                    url="https://example.com/acme/22222",
+                    posted_date="2026-01-25",
+                    status="new",
+                ),
+            }
+        )
+        out = self.run_tool("candidates", "--tracker", str(self.tmp / "none.csv"))
+        self.assertEqual(
+            [row["key"] for row in out["selected"]], ["again"]
+        )
+        self.assertEqual(out["excluded_reposts"], [])
+
+    def test_undated_entries_are_never_excluded_on_suspicion(self):
+        self.write_state({"a": entry(posted_date=None)})
+        out = self.run_tool("candidates", "--tracker", str(self.tmp / "none.csv"))
+        self.assertEqual(out["excluded_reposts"], [])
+        self.assertEqual([row["key"] for row in out["selected"]], ["a"])
+
+    def test_ghost_resurrection_is_not_a_repost(self):
+        """A key resurfacing with a fresh first_seen proves nothing about the
+        role having been re-advertised: /patterns reports it, /rank does not
+        silently drop the queue entry."""
+        self.write_state(
+            {
+                "a": self.reposted(posted_date=None, first_seen="2026-01-05"),
+                "b": self.reposted(posted_date=None, first_seen="2026-08-30", status="new"),
+            }
+        )
+        out = self.run_tool("candidates", "--tracker", str(self.tmp / "none.csv"))
+        self.assertEqual(out["excluded_reposts"], [])
+        self.assertEqual([row["key"] for row in out["selected"]], ["b"])
+
+
 class Apply(RankStateCase):
     def results(self, payload):
         path = self.tmp / "results.json"

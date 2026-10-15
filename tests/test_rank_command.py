@@ -639,5 +639,64 @@ class RankStateToolSpec(unittest.TestCase):
             self.assertIn(entry, guards, f"{entry} missing from security_guards.py's reviewed allowlist")
 
 
+class RankRepostSpec(unittest.TestCase):
+    """Step 1's repost exclusion: the same company+role re-posted months later
+    is not a new offer, so it must not enter the scoring queue.
+
+    The arithmetic lives in tools/detect_reposts.py and `candidates` reuses it;
+    the spec has to say so, because a spec that only says "exclude reposts" is
+    implemented a second time by hand - and that second copy is where /rank and
+    /patterns start disagreeing about what a repost is.
+    """
+
+    def setUp(self):
+        self.text = COMMAND.read_text(encoding="utf-8")
+        self.sections = _sections(self.text)
+
+    def test_step1_excludes_reposts_from_the_queue(self):
+        step1 = self.sections.get("Step 1: Load State", "")
+        self.assertIn("Reposts never enter the queue", step1)
+        self.assertIn(
+            "excluded_reposts",
+            step1,
+            "Step 1 must name the candidates field carrying every excluded repost, "
+            "or the report has nowhere to say what was dropped and why",
+        )
+        self.assertIn(
+            "detect_reposts.py",
+            step1,
+            "the exclusion must be delegated to the existing tool, not reimplemented in prose",
+        )
+        self.assertIn(
+            "costs no fetch",
+            step1,
+            "the exclusion is on-disk arithmetic; a spec that leaves it looking like "
+            "extra work invites skipping it",
+        )
+
+    def test_step1_refuses_suspicion_based_exclusion(self):
+        step1 = self.sections.get("Step 1: Load State", "")
+        self.assertIn(
+            "never excluded on suspicion",
+            step1,
+            "an entry with no posted_date cannot be shown to be a repost - excluding it "
+            "would drop real openings on a date nobody posted",
+        )
+
+    def test_step5_reports_the_repost_count_and_reason(self):
+        step5 = self.sections.get("Job Ranking - YYYY-MM-DD", "")
+        self.assertIn("reposts excluded", step5)
+        self.assertIn("- repost:", step5, "Step 5's Excluded template must carry a repost line")
+
+    def test_important_rules_pin_repost_exclusion(self):
+        rules = self.sections.get("Important Rules", "")
+        self.assertIn(
+            "A repost is not a new posting",
+            rules,
+            "the exclusion needs its own invariant - without it, a fresh posting that looks "
+            "new gets scored and the queue inflates",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

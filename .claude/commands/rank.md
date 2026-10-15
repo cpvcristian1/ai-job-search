@@ -34,6 +34,8 @@ It applies the status filter (`new`, or any status with `--all`), the tracker ex
 
 If it reports no candidates, say so ("Nothing new to rank - run /scrape to find fresh postings") and stop. If it exits with "not found", tell the user to run `/scrape` first and stop.
 
+**Reposts never enter the queue.** A repost is the same company hiring the same role again months later: the same offer coming back around, not a new one, so scoring it would spend a fetch and a score on a posting the queue already covered once. `candidates` runs `detect_reposts.py`'s arithmetic as part of selection (company + normalized role, `posted_date` at least 30 days apart) and returns every occurrence it identified under `excluded_reposts` - one object per dropped key with `title`, `company`, `url`, `portal`, both posting dates, the gap in days, and a `reason` string ready to quote. This costs no fetch and no agent: it is a comparison over fields already on disk, and the comparison is reused rather than reimplemented so `/patterns` and `/rank` cannot drift apart on what a repost is. Count them and say so. Do not hand-pick which occurrence to keep and do not re-score one "to check" - the tool has already decided. An entry with no date cannot be shown to be a repost, so it is never excluded on suspicion, and a ghost (a key resurfacing with a fresh `first_seen`) is `/patterns`' finding, not this command's: it stays in the queue.
+
 Then read the scoring framework and profile **once**:
 - `.claude/skills/job-application-assistant/04-job-evaluation.md`
 - `.claude/skills/job-application-assistant/01-candidate-profile.md`
@@ -140,6 +142,7 @@ Do not modify `job_search_tracker.csv` - that file records applications, and `/r
 
 Ranked <N> new postings (<X> shortlisted, <Y> below threshold, <Z> expired/vetoed).
 Swept <S> previously ranked entries (<E> newly expired, <C> closing soon).
+<R> reposts excluded - same role re-posted months later, not new offers.
 <D> jobs deferred to the next run - re-run `/rank` to continue.
 
 ### Shortlist
@@ -163,6 +166,7 @@ Swept <S> previously ranked entries (<E> newly expired, <C> closing soon).
 ### Excluded
 - <Title> at <Company> - location FAIL: requires relocation - [Link](...)
 - <Title> at <Company> - language FAIL: requires fluent Polish (not in your Languages table) - [Link](...)
+- <Title> at <Company> - repost: posted 2026-01-14, again 2026-09-02 (231 days apart) - [Link](...)
 - <Title> at <Company> - expired <date> - [Link](...)
 ```
 
@@ -186,3 +190,4 @@ Rules for the presentation:
 5. **State moves through the tool, not the context.** `seen_jobs.json` is read, swept and written by `tools/rank_state.py`. It is never read into the conversation to be filtered by eye, and never re-emitted to be updated by hand: both cost the whole backlog per run and grow for the life of the workspace.
 6. **Honest scoring.** Gaps are reported per job; a low-scoring posting is presented as such. The score bands and weights come from `04-job-evaluation.md` - if the user disagrees with a ranking, the fix is updating their profile or the framework, not bending scores. Gaps are reported (Step 5) and persisted with it (Step 4), so the honest read outlives the terminal output.
 7. **State stays consistent.** `seen_jobs.json` fields are only added, never restructured, so `/scrape`'s dedup keeps working; the tracker is read-only for this command.
+8. **A repost is not a new posting.** The same company+role re-advertised months apart is excluded from the queue by `tools/rank_state.py candidates` (via `detect_reposts.py`) before any fetch, and listed under "Excluded" with both posting dates - never re-scored to see whether it improved, and never hidden because it looks fresh.

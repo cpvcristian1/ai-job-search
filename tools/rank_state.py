@@ -17,8 +17,8 @@ This moves the state-file traffic into code. Three subcommands:
                ranked/vetoed/expired rows Step 5's report is built from
 
 Selection and projection follow Step 1's existing rules exactly (status
-filter, tracker exclusion, focus filter, `--limit`/`--all`); the write-back
-follows Step 4's existing rules exactly (the `location` -> `location_verdict`
+filter, tracker exclusion, focus filter, `--limit`/`--all`, and the repost
+exclusion); the write-back follows Step 4's existing rules exactly (the `location` -> `location_verdict`
 legacy migration, the deadline null-is-not-a-correction rule, verbatim
 strengths/gaps persistence, idempotent skip of already-ranked entries); the
 sweep follows rule 6 exactly (defensive date parsing, an absent deadline left
@@ -45,6 +45,13 @@ import tempfile
 import unicodedata
 from datetime import date, timedelta
 from pathlib import Path
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+# The repost arithmetic is detect_reposts.py's, and /rank must not keep a
+# second copy of it: a fork's copy is exactly where the two start to disagree
+# about what a repost is.
+import detect_reposts  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 STATE = ROOT / "job_scraper" / "seen_jobs.json"
@@ -133,11 +140,53 @@ def entry_location_verdict(entry: dict) -> str | None:
     return legacy if legacy in ("PASS", "FAIL", "FLAG") else None
 
 
+def repost_exclusions(seen: dict) -> dict:
+    """{key: row} for every entry that is a repost of an earlier posting.
+
+    A repost is the same company hiring the same role again months later, so
+    it is not a new offer and must not be scored as one. The arithmetic is
+    detect_reposts.py's (company + normalized role, posted_date far enough
+    apart); this only projects it onto the candidate queue so Step 1 can name
+    what it dropped and why.
+
+    Ghosts are deliberately not excluded: a key that came back with a fresh
+    `first_seen` proves nothing about the role having been re-advertised, so
+    it stays in the queue for /patterns to report instead.
+    """
+    entries = {k: v for k, v in seen.items() if isinstance(v, dict)}
+    rows = {}
+    for repost in detect_reposts.analyze(entries).get("reposts", []):
+        keys = [k for k in repost["keys"] if k in entries]
+        for key in keys:
+            entry = entries[key]
+            rows[key] = {
+                "key": key,
+                "title": entry.get("title"),
+                "company": entry.get("company"),
+                "url": entry.get("url"),
+                "portal": entry.get("portal"),
+                "posted_date": entry.get("posted_date"),
+                "gap_days": repost["gap_days"],
+                "first_posted": repost["first_posted"],
+                "last_posted": repost["last_posted"],
+                "same_id": repost["same_id"],
+                "reason": (
+                    "repost: posted %s, again %s (%d days apart)%s"
+                    % (repost["first_posted"], repost["last_posted"],
+                       repost["gap_days"],
+                       " [same requisition id]" if repost["same_id"]
+                       else " [new requisition id]")
+                ),
+            }
+    return rows
+
+
 def cmd_candidates(args) -> int:
     _, seen = load_state(args.state)
     excluded = tracker_pairs(args.tracker)
+    reposts = repost_exclusions(seen)
 
-    selected, skipped_tracker = [], 0
+    selected, skipped_tracker, skipped_reposts = [], 0, []
     for key, entry in seen.items():
         status = entry.get("status")
         if args.all:
@@ -156,6 +205,9 @@ def cmd_candidates(args) -> int:
             ).lower()
             if args.focus.lower() not in haystack:
                 continue
+        if key in reposts:
+            skipped_reposts.append(reposts[key])
+            continue
         selected.append(
             {
                 "key": key,
@@ -178,6 +230,7 @@ def cmd_candidates(args) -> int:
                 "selected": selected,
                 "deferred": max(0, eligible - len(selected)),
                 "excluded_by_tracker": skipped_tracker,
+                "excluded_reposts": skipped_reposts,
                 "total_entries": len(seen),
             },
             indent=2,
