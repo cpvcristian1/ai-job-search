@@ -123,3 +123,7 @@ company_research/*.json
 
 # Brainstorm mockups (superpowers visual companion) - never ship
 .superpowers/
+
+# Runtime-generated state, not source
+job_scraper/batch_state.tsv
+.opencode/dashboard/settings.json
