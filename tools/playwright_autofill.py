@@ -13,11 +13,20 @@ Critical: if any selector fails, the form must remain intact so the user can
 fill it manually. No partial submits.
 """
 
+from __future__ import annotations
+
+import importlib.util
 import json
 import sys
 from pathlib import Path
 
-from playwright.sync_api import Browser, Page, Playwright, sync_playwright
+_PLAYWRIGHT_AVAILABLE = False
+try:
+    if importlib.util.find_spec("playwright") is not None:
+        from playwright.sync_api import Browser, Page, Playwright, sync_playwright
+        _PLAYWRIGHT_AVAILABLE = True
+except Exception:
+    _PLAYWRIGHT_AVAILABLE = False
 
 
 # ---------------------------------------------------------------------------
@@ -46,7 +55,14 @@ def _extract_fields(page: Page) -> list[dict]:
         if disabled:
             continue
 
-        selector = input_el.selector
+        _id = input_el.get_attribute("id") or ""
+        _name = input_el.get_attribute("name") or ""
+        if _id:
+            selector = "#" + _id
+        elif _name:
+            selector = 'input[name="%s"]' % _name
+        else:
+            selector = "input"
         fields.append(
             {
                 "selector": selector,
@@ -60,7 +76,14 @@ def _extract_fields(page: Page) -> list[dict]:
 
     # Textareas
     for textarea_el in page.query_selector_all("textarea"):
-        selector = textarea_el.selector
+        _id = textarea_el.get_attribute("id") or ""
+        _name = textarea_el.get_attribute("name") or ""
+        if _id:
+            selector = "#" + _id
+        elif _name:
+            selector = 'textarea[name="%s"]' % _name
+        else:
+            selector = "textarea"
         name = textarea_el.get_attribute("name") or ""
         placeholder = textarea_el.get_attribute("placeholder") or ""
         value = textarea_el.get_attribute("value") or ""
@@ -82,12 +105,26 @@ def _extract_fields(page: Page) -> list[dict]:
 
     # Selects/requires
     for select_el in page.query_selector_all("select"):
-        selector = select_el.selector
+        _id = select_el.get_attribute("id") or ""
+        _name = select_el.get_attribute("name") or ""
+        if _id:
+            selector = "#" + _id
+        elif _name:
+            selector = 'select[name="%s"]' % _name
+        else:
+            selector = "select"
         name = select_el.get_attribute("name") or ""
         options: list[str] = []
         for opt in select_el.query_selector_all("option"):
-            opt_value = opt.get_attribute("value") or opt.text_content() or ""
-            options.append(opt_value)
+            attr_value = opt.get_attribute("value")
+            if attr_value is None:
+                attr_value = ""
+            if not attr_value.strip():
+                continue
+            opt_label = (opt.text_content() or attr_value or "").strip()
+            if not opt_label:
+                continue
+            options.append(opt_label)
         disabled = select_el.get_attribute("disabled")
 
         if disabled:
@@ -126,7 +163,7 @@ def _generate_responses(fields: list[dict], context: dict | None = None) -> dict
         placeholder = (f.get("placeholder") or "").lower()
         name = (f.get("name") or "").lower()
 
-        if field_type == "input[text]" or field_type == "textarea":
+        if field_type in ("input[text]", "input[email]", "input[url]", "input[tel]", "textarea"):
             if "nombre" in placeholder or "nombre" in name:
                 responses[selector] = "Juan Pérez"
             elif "email" in placeholder or "email" in name:
@@ -207,6 +244,17 @@ def autofill_form(url: str, model_callable=None, output_dir: Path | None = None)
     """
     _validate_url_scheme(url)
     assert not url.startswith("about:"), "URL must be a real form URL"
+
+    if not _PLAYWRIGHT_AVAILABLE:
+        return {
+            "url": url,
+            "fields_found": 0,
+            "fields_filled": 0,
+            "screenshot": "",
+            "summary": "Error during auto-fill: playwright not installed",
+            "status": "error",
+            "filled_details": [],
+        }
 
     with sync_playwright() as p:
         browser: Browser = p.chromium.launch(headless=True)
