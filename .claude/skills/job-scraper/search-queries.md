@@ -8,7 +8,7 @@
 
 The `site:` query templates in this file are the **WebSearch fallback** — for portals without a CLI, company career pages, or when a CLI fails.
 
-**Language scope:** write every query category in every language listed in your CLAUDE.md Languages table (typically 1-2, sometimes more). A posting requiring a language you have *not* declared, as a job condition, is excluded before scoring; a posting requiring a *higher level* than you declared in a language you *do* work in is flagged for your own judgment, not excluded — see `04-job-evaluation.md`'s Language Gate, the single source of truth for this rule. Translate each category's keywords rather than machine-translating word-for-word (e.g. "Frontend Developer" -> "Desarrollador Frontend", not a literal word-for-word translation) if you work in more than one language.
+**Language scope:** write every query category in every language listed in your CLAUDE.md Languages table (typically 1-2, sometimes more). Whether an offer can be worked at all is decided by the language the ad itself is written in: a posting written in a language **not** on your table is **discarded**, even when the role never demands that language on the job — the one exception is an explicit `CV language:` line in CLAUDE.md, which overrides the table. `04-job-evaluation.md`'s Language Gate is the single source of truth for this rule (its primary check is the ad's own language; its secondary check is languages required by the role). Translate each category's keywords rather than machine-translating word-for-word (e.g. "Frontend Developer" -> "Desarrollador Frontend", not a literal word-for-word translation) if you work in more than one language.
 
 ## Search Sites
 
@@ -78,7 +78,7 @@ When evaluating results, verify the job location is within reasonable commute di
 
 ## Language Filter
 
-Your working languages and levels are in CLAUDE.md's Languages table. When filtering scraped results, apply `04-job-evaluation.md`'s Language Gate: a posting requiring a language you haven't declared at all is excluded; a posting requiring a higher level than you declared in a language you do work in is not excluded, flag it clearly instead (see `job-scraper/SKILL.md`'s Step 3 "Quick Fit Assessment" for how the flag surfaces in `/scrape` output). Postings simply *written* in a language you don't work in, that don't require it on the job, are fine.
+Your working languages and levels are in CLAUDE.md's Languages table. When filtering scraped results, apply `04-job-evaluation.md`'s Language Gate. Its **primary** check is the language the ad is written in: a posting written in a language not on your table is **FAIL — discarded, no scoring and no drafting**, whether or not the role requires that language, unless an explicit `CV language:` line in CLAUDE.md overrides the table; a posting written in a language on your table is a PASS, and the CV and cover letter are written in that language. Its **secondary** check covers languages the role demands as a job condition: one you haven't declared at all is still excluded; a *higher level* than you declared in a language you *do* work in is not excluded — flag it clearly instead (see `job-scraper/SKILL.md`'s Step 3 "Quick Fit Assessment" for how the flag surfaces in `/scrape` output).
 
 ## Date Filter
 

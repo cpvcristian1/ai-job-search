@@ -24,6 +24,8 @@ Follow these steps **in order**.
 
 ## Step 1: Load State
 
+**Profile Gate first:** apply the **Profile Gate** in Step 0 of `.claude/skills/job-application-assistant/SKILL.md` before any profile-dependent output - if it fails, stop and send the user to `/setup`.
+
 Never read `job_scraper/seen_jobs.json` into the conversation. It holds every job the workspace has ever seen - most of it `skipped` - while a run only ever touches the handful of entries being scored, so a manual read costs the whole backlog on every run and grows for the life of the workspace. Selecting candidates is a query, so run the query:
 
 ```bash

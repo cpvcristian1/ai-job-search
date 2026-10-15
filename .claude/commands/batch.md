@@ -19,7 +19,11 @@ The queue lives in `job_scraper/batch_state.tsv` and keys every item by its `see
 
 **Tell the user the queue length before starting.** A 40-item batch is hours of API quota, and finding that out afterwards is the bad way round.
 
+---
+
 ## Step 1: The Loop
+
+**Profile Gate first:** apply the **Profile Gate** in Step 0 of `.claude/skills/job-application-assistant/SKILL.md` before any profile-dependent output - if it fails, stop and send the user to `/setup`.
 
 One item per turn, and the sequence is fixed:
 

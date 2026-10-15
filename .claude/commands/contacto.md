@@ -37,6 +37,8 @@ If the recorded title does not fit any row, say that rather than picking the clo
 
 ## Step 2: Draft
 
+**Profile Gate first:** apply the **Profile Gate** in Step 0 of `.claude/skills/job-application-assistant/SKILL.md` before any profile-dependent output - if it fails, stop and send the user to `/setup`.
+
 **Length cap: 300 characters, including spaces.** This is a LinkedIn connection note or a short email body. Count it and show the count. If a draft overruns, cut a sentence - never drop the specific detail that makes it worth reading.
 
 **Tune the opening to the type.** Recruiter messages open by being easy to forward internally. Hiring-manager messages open with the specific thing you would do in their first ninety days. Peer messages open by asking one question you actually want answered.
