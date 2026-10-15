@@ -17,7 +17,7 @@ Follow these steps **in order**.
 
 `$ARGUMENTS` may contain:
 
-- Nothing → list open applications and ask which one to update
+- Nothing → run the Step 1b digest (recent replies and follow-up cadence), then list open applications and ask which one to update
 - A company name (optionally with a role), e.g. `/outcome acme` or `/outcome acme ml engineer` → target that application
 - `followup` → enter the follow-up branch (Step 2b) over every quiet open application, using the default threshold of **10 days**
 - `followup <N>`, e.g. `/outcome followup 14` → follow-up branch with an N-day threshold
@@ -36,6 +36,14 @@ Follow these steps **in order**.
    **If the file exists and its header does not end in `,deadline`, append `,deadline` to the header line only** - no data row is touched. Legacy rows then read as an empty deadline. This is the one edit to an existing tracker this command may make outside a matched row, and Step 4's "never restructure the CSV" governs that row, not this header line.
 2. **With an argument:** match rows case-insensitively on company (and role, if given). One match → proceed. Several → list them and ask. None → the application was made outside the workflow; collect company, role, date applied, channel, and posting URL from the user and add a tracker row.
 3. **Without an argument:** list all rows whose status is not final (see **Tracker status vocabulary** below) as a numbered table (company, role, date applied, current status, deadline, days quiet, follow-ups sent) and ask which to update. The two derived columns come straight from existing data: **days quiet** counts from the row's `date` or the latest dated entry in `notes`, whichever is more recent; **follow-ups sent** counts the `followed up YYYY-MM-DD` markers in `notes`. If any open row is 10+ days quiet with fewer than two follow-ups sent, add one line under the table: "Some of these have gone quiet - want a follow-up draft? (Step 2b)". If any open rows are 60+ days quiet, also offer: "You have applications quiet for 60+ days — run `/outcome stale` to batch-resolve them (Step 2c)." If every row is resolved, say so and stop.
+
+   **Compute those two columns with `tools/due_followups.py`, not by hand.** It applies Step 2b's exclusion rules (never Final, never `drafted`, never a third follow-up) and reports rows whose date it could not parse as unknown rather than as not-yet-due:
+
+   ```
+   python3 tools/due_followups.py --json
+   ```
+
+   Use its `due`, `exhausted` and `unknown_date` lists verbatim. A hand-counted days-quiet figure drifts from Step 2b's rule, and the two commands then disagree about the same row.
 
    **`drafted` rows are listed but never counted as quiet** - nothing was sent, so nobody is late replying. List them under their own heading ("Drafted, not yet submitted"), leave **days quiet** and **follow-ups sent** blank, and keep them out of the follow-up offer above.
 
@@ -60,6 +68,28 @@ Canonical spellings for the tracker CSV `status` column (underscores, never spac
 > (`in_progress` | `hired` | `offer_declined` | `rejected` | `no_response` | `interview_only`),
 > which describes the per-application `outcome.md` file, not this column. The two enums
 > are never written to the same field.
+
+---
+
+## Step 1b: No-Argument Digest (what the pipeline already says)
+
+A plain `/outcome` is the regular check-in: before asking which application to update, show what is already sitting in the data. This step only reads, and only reports - every write still goes through Step 2 and Step 4.
+
+**Reply triage.** Run the rule-based classifier over the employer replies that already exist:
+
+```
+python3 tools/reply_classify.py --triage --json
+```
+
+`/outcome` has no mailbox of its own, so the replies it reads are the ones `/gmail-sync` Step 7a logged in the tracker `notes` - a reply the user mentions in conversation is not data. The tool returns `proposals`, `conflicts` and `followups` for the last 30 days (`--days <N>` to widen or narrow).
+
+Present every proposal as a table (company, role, current → proposed, the subject and its date) and confirm before recording anything: the tool has no write path at all, and this step must **never write** on its own. Once the user confirms a proposal, record it through the normal Step 2 flow - the digest proposes, the user decides.
+
+The classifier never proposes four things, all of them decisions that belong to the user: `no_response` (a received email is evidence the application is still open, not that it was ignored), `hired` and `offer_declined` (accepting or turning down an offer is a real-world decision), and any change to a **Final** row. A reply that contradicts a closed application comes back in `conflicts` and is resolved by hand here, never as an automatic overwrite - the same rule as `/gmail-sync` Step 5's conflict handling.
+
+**Follow-up cadence.** In the same turn, list the follow-ups that are overdue and the ones already in progress, from `python3 tools/due_followups.py --json` (Step 1.3): `due` (quiet past the 10-day threshold, fewer than two sent) and `exhausted` (two sent - do not offer a third). Listing them without asking a question first is what makes Step 2b reachable from a plain `/outcome`, instead of only through `followup` or `stale`.
+
+Then continue to Step 1.3's table and ask which application to update. If the digest is empty - no replies logged in the window, nothing due a follow-up - say so in one line and go straight to the table.
 
 ---
 
@@ -89,7 +119,7 @@ Also collect, without interrogating - one or two open questions are enough:
 
 Enter this branch from the `followup` argument (Step 0) or from the offer under the open-pipeline table (Step 1.3). Standard practice is a brief, polite follow-up one to two weeks after applying, at most twice; this branch operationalizes that.
 
-**Candidates.** An application qualifies when its status is neither final nor `drafted`, the threshold has passed since its `date` (or since the last `followed up` marker in `notes`, if any), and it has fewer than **two** logged follow-ups. Parse dates defensively - skip rows whose dates do not parse and say so rather than guessing. Present qualifying applications as a table (company, role, days quiet, follow-ups sent, channel, contact person) and draft only for the ones the user picks.
+**Candidates.** An application qualifies when its status is neither final nor `drafted`, the threshold has passed since its `date` (or since the last `followed up` marker in `notes`, if any), and it has fewer than **two** logged follow-ups. Parse dates defensively - skip rows whose dates do not parse and say so rather than guessing. Present qualifying applications as a table (company, role, days quiet, follow-ups sent, channel, contact person) and draft only for the ones the user picks. Take the `due` list from `python3 tools/due_followups.py --json` (Step 1.3) rather than re-selecting by hand, so Step 1.3's table and this branch can never list different applications.
 
 **Threshold.** The 10-day default is deliberately earlier than `/gmail-sync`'s 30-day staleness flag (its Step 9): that check is a read-only alarm that a row has been forgotten entirely; this branch is the proactive nudge while a reply is still plausible. The two numbers serve different moments, which is why they differ.
 

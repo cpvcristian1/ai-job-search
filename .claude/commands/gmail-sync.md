@@ -76,6 +76,16 @@ For a matched message, classify by content (require the signal phrase in the sub
 
 **Conflict rule:** if the classified signal contradicts the application's current final-ness (e.g. a "moving forward" email arrives for a company whose tracker row briefly shows a `rejected`-adjacent recent write already, or a rejection arrives after an offer was already proposed this run) - do not propose overwriting it. Record it as a conflict in Step 6 for manual `/outcome` resolution instead.
 
+**`tools/reply_classify.py` is a cross-check, not the classifier.** Run it on each subject:
+
+```
+python3 tools/reply_classify.py --json "<subject>"
+```
+
+Use it in exactly one direction. When it returns a `category` **other than** `unknown`, say so in Step 6 as a disagreement worth a second look, because that is where the rules and your reading of the body part ways. When it returns `unknown`, that is the expected case and tells you nothing - Step 5 classifies on the signal phrase in the body, and a body the classifier has never seen still classifies fine.
+
+Two reasons it must not drive the write. It is rules, not judgement: it reads one subject line, and Step 5's own rule above already forbids classifying on the subject alone. And it never infers `no_response`, `hired` or `offer_declined` at all - an email is not evidence that an employer ignored you, accepted you, or that you turned them down. Those stay `/outcome` decisions made by the user.
+
 ---
 
 ## Step 6: Present Proposed Updates
