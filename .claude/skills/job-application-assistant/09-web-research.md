@@ -82,7 +82,7 @@ Modern sites embed real copy inside JSON blobs in the markup, so useful text oft
 Try these in order and stop at the first that yields real content:
 
 1. **`WebFetch`** on the target URL. Cheapest, returns clean markdown.
-2. **Check `robots.txt`, then `curl` with browser headers** (above), then strip tags. Fixes the 403 class of failure. If `robots.txt` disallows the path for `*` or `Claude-User`, **skip this step entirely** and go to step 3.
+2. **Check `robots.txt`, then `curl` with browser headers** (above), then **`curl-impersonate`** (if available), then strip tags. Fixes the 403 class of failure. If `robots.txt` disallows the path for `*` or `Claude-User`, **skip this step entirely** and go to step 3. If the `curl-impersonate` binary is not present, silently degrade — the escalation continues without it; absence does not cause failure and is not a permissions escalation.
 3. **`WebSearch`** for the company or role by name, to find an alternative canonical URL: the employer's own careers portal is almost always richer than the aggregator that surfaced the posting, and it carries the reference ID and grade that aggregators drop.
 4. **Declare it genuinely unavailable** only after 1 to 3 have failed. In `/rank` that means marking the entry `expired`; in `/apply` it means telling the user the posting could not be retrieved and stopping rather than drafting from the title.
 

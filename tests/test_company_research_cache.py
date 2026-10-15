@@ -173,6 +173,44 @@ class TestInterviewWiring(unittest.TestCase):
         )
 
 
+class TestDispatchRouting(unittest.TestCase):
+    """Verify that /interview.md dispatcher routes to the 4 modes correctly."""
+
+    def test_dispatch_help_without_arguments(self):
+        """Without arguments, the spec contains help text referencing the 4 modes."""
+        spec = REPO / ".claude" / "commands" / "interview.md"
+        text = spec.read_text(encoding="utf-8")
+        # Help section references all 4 dispatch modes
+        self.assertIn("plan", text, "Help must reference /interview plan mode")
+        self.assertIn("practice", text, "Help must reference /interview practice mode")
+        self.assertIn("debrief", text, "Help must reference /interview debrief mode")
+        self.assertIn("redflag", text, "Help must reference /interview redflag mode")
+
+    def test_dispatch_plan_argument(self):
+        """With 'plan' argument, the spec references the plan mode."""
+        spec = REPO / ".claude" / "commands" / "interview.md"
+        text = spec.read_text(encoding="utf-8")
+        self.assertIn("interview-plan.md", text, "Plan dispatch must reference interview-plan.md")
+
+    def test_dispatch_practice_argument(self):
+        """With 'practice' argument, the spec references the practice mode."""
+        spec = REPO / ".claude" / "commands" / "interview.md"
+        text = spec.read_text(encoding="utf-8")
+        self.assertIn("interview-practice.md", text, "Practice dispatch must reference interview-practice.md")
+
+    def test_dispatch_debrief_argument(self):
+        """With 'debrief' argument, the spec references the debrief mode."""
+        spec = REPO / ".claude" / "commands" / "interview.md"
+        text = spec.read_text(encoding="utf-8")
+        self.assertIn("interview-debrief.md", text, "Debrief dispatch must reference interview-debrief.md")
+
+    def test_dispatch_redflag_argument(self):
+        """With 'redflag' argument, the spec references the redflag mode."""
+        spec = REPO / ".claude" / "commands" / "interview.md"
+        text = spec.read_text(encoding="utf-8")
+        self.assertIn("interview-redflag.md", text, "Redflag dispatch must reference interview-redflag.md")
+
+
 class TestHiringContact(unittest.TestCase):
     def setUp(self):
         self.text = EVALUATION.read_text(encoding="utf-8")
