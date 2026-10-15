@@ -22,7 +22,9 @@ from pathlib import Path
 try:
     import yaml
 except ImportError:
-    sys.exit("lint_skills.py requires PyYAML: pip install pyyaml")
+    sys.exit(
+        "lint_skills.py requires PyYAML: pip install -r requirements.txt"
+    )
 
 ROOT = Path(__file__).resolve().parent.parent
 errors: list[str] = []

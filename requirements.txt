@@ -1,0 +1,27 @@
+# Python dependencies for ai-job-search.
+#
+# Everything the repo's own Python code needs at runtime or in CI:
+#   pip install -r requirements.txt
+#
+# Optional extras (browser automation) are NOT installed by default - see the
+# commented block at the bottom of this file.
+
+openpyxl==3.1.5   # Excel reading for tools/convert_salary_excel.py (and its tests)
+pypdf>=4.0.0      # PDF text-layer extraction in tools/verify_pdf.py; poppler pdftotext is the fallback
+pyyaml>=6.0       # YAML frontmatter parsing in tools/lint_skills.py (skill/command/settings lint)
+pytest>=8.3       # test runner: the only module importing it is tests/test_dashboard_saved_searches.py
+                  # (unguarded `import pytest`); the rest of the suite runs on stdlib unittest
+
+# ---------------------------------------------------------------------------
+# Optional: browser automation. Deliberately NOT a requirement above - it
+# needs a browser download and CI installs no browser, so an accidental
+# `pip install -r requirements.txt` can never break the pipeline.
+#
+#   tools/playwright_autofill.py  drives a real browser to fill in job
+#                                  application forms (guarded by find_spec)
+#   tools/ats_scan.py             checks live ATS postings through a browser
+#
+# Install only if you need those two scripts:
+#   pip install playwright
+#   playwright install chromium
+# ---------------------------------------------------------------------------
