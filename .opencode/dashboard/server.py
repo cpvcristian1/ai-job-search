@@ -13,7 +13,9 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
+import traceback
 import time
 import uuid
 import webbrowser
@@ -33,7 +35,9 @@ import telegram_notify
 JOBS_DIR = os.path.join(HERE, "jobs")
 os.makedirs(JOBS_DIR, exist_ok=True)
 
-COMMANDS = ("scrape", "rank", "apply", "html-report", "setup")
+COMMANDS = ("scrape", "rank", "apply", "html-report", "patterns", "scan", "setup",
+            "contacto", "calibrate", "titles", "batch",
+            "interview-plan", "interview-practice", "interview-debrief", "interview-redflag")
 REPORT_PATH = os.path.join(ROOT, "reports", "application-dashboard.html")
 SETTINGS_PATH = os.path.join(HERE, "settings.json")
 
@@ -63,11 +67,18 @@ jobs = {}
 
 
 def save_meta(meta):
+    path = os.path.join(JOBS_DIR, meta["id"] + ".json")
     try:
-        with open(os.path.join(JOBS_DIR, meta["id"] + ".json"), "w", encoding="utf-8") as f:
-            json.dump(meta, f)
-    except OSError:
-        pass
+        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".meta.", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(meta, f)
+            os.replace(tmp, path)
+        except BaseException:
+            os.unlink(tmp)
+            raise
+    except OSError as e:
+        print("save_meta: %s" % e, file=sys.stderr)
 
 
 def load_jobs():
@@ -189,9 +200,16 @@ def write_profile_updates(base_dir, languages, work_mode, location, notes):
         if os.path.exists(path):
             with open(path, encoding="utf-8") as f:
                 current = f.read()
-        with open(path, "w", encoding="utf-8") as f:
-            f.write(_replace_marker_block(current, "DASHBOARD-LANGUAGES",
-                                          lang_block))
+        content = _replace_marker_block(current, "DASHBOARD-LANGUAGES",
+                                       lang_block)
+        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".lang.", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(content)
+            os.replace(tmp, path)
+        except BaseException:
+            os.unlink(tmp)
+            raise
 
     search_block = ("<!-- DASHBOARD-SEARCH -->\n- Modo: %s\n- Ubicación: %s\n"
                     "- Notas: %s\n<!-- /DASHBOARD-SEARCH -->"
@@ -203,9 +221,16 @@ def write_profile_updates(base_dir, languages, work_mode, location, notes):
     if os.path.exists(qpath):
         with open(qpath, encoding="utf-8") as f:
             qcurrent = f.read()
-    with open(qpath, "w", encoding="utf-8") as f:
-        f.write(_replace_marker_block(qcurrent, "DASHBOARD-SEARCH",
-                                      search_block))
+    content = _replace_marker_block(qcurrent, "DASHBOARD-SEARCH",
+                                   search_block)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(qpath), prefix=".search.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(content)
+        os.replace(tmp, qpath)
+    except BaseException:
+        os.unlink(tmp)
+        raise
 
 
 def read_settings():
@@ -217,8 +242,14 @@ def read_settings():
 
 
 def write_settings(data):
-    with open(SETTINGS_PATH, "w", encoding="utf-8") as f:
-        json.dump(data, f)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(SETTINGS_PATH), prefix=".settings.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        os.replace(tmp, SETTINGS_PATH)
+    except BaseException:
+        os.unlink(tmp)
+        raise
 
 
 def run_capture(argv, timeout=60):
@@ -624,6 +655,15 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"error": "not found"}, 404)
 
     def do_POST(self):
+        origin = self.headers.get("Origin") or self.headers.get("Referer")
+        if origin:
+            try:
+                p = urlparse(origin)
+                port = self.server.server_address[1]
+                if p.hostname not in ("localhost", "127.0.0.1") or (p.port or 80) != port:
+                    return self._json({"error": "forbidden"}, 403)
+            except ValueError:
+                return self._json({"error": "forbidden"}, 403)
         url = urlparse(self.path)
         path = url.path
         if path == "/api/upload-cv":
@@ -631,15 +671,18 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 self._json(handle_upload(body, ROOT))
             except (ValueError, FileExistsError) as exc:
-                return self._json({"error": str(exc)}, 400)
-            except OSError as exc:
-                return self._json({"error": str(exc)}, 500)
+                print("upload-cv: %s" % exc, file=sys.stderr)
+                return self._json({"error": "invalid upload"}, 400)
+            except OSError:
+                traceback.print_exc(file=sys.stderr)
+                return self._json({"error": "internal error"}, 500)
         elif path == "/api/saved-searches":
             body = self._body()
             try:
                 self._json(saved_post(body, ROOT))
             except ValueError as exc:
-                return self._json({"error": str(exc)}, 400)
+                print("saved-searches: %s" % exc, file=sys.stderr)
+                return self._json({"error": "invalid request"}, 400)
         elif path == "/api/saved-searches/delete":
             self._json(saved_delete(self._body(), ROOT))
         elif path == "/api/saved-searches/toggle":
@@ -659,8 +702,9 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/auth/login":
             try:
                 open_provider_login()
-            except OSError as exc:
-                return self._json({"error": str(exc)}, 500)
+            except OSError:
+                traceback.print_exc(file=sys.stderr)
+                return self._json({"error": "internal error"}, 500)
             self._json({"started": True})
         elif path == "/api/jobs":
             body = self._body()
@@ -685,7 +729,8 @@ class Handler(BaseHTTPRequestHandler):
             except KeyError:
                 return self._json({"error": "unknown job"}, 404)
             except RuntimeError as exc:
-                return self._json({"error": str(exc)}, 409)
+                print("answer_job: %s" % exc, file=sys.stderr)
+                return self._json({"error": "conflict"}, 409)
             self._json(public_meta(meta))
         else:
             self._json({"error": "not found"}, 404)

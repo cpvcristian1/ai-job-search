@@ -69,9 +69,15 @@
         <small class="mut" id="modelnote" style="display:block;margin:-4px 0 8px"></small>
         <button onclick="launch('scrape')">🔍 Buscar empleos</button>
         <button onclick="launch('rank')">📊 Rankear ofertas</button>
-        <input id="url" type="text" placeholder="https://… URL del puesto">
+        <input id="url" type="text" placeholder="URL del puesto, o empresa para /contacto">
         <button onclick="launch('apply')">✍️ Postularse (URL)</button>
         <button class="ghost" onclick="launch('html-report')">📄 Generar informe</button>
+        <button class="ghost" onclick="launch('patterns')">📊 Patrones y canales</button>
+        <button class="ghost" onclick="launch('scan')">🌐 Portales ATS</button>
+        <button class="ghost" onclick="launch('calibrate')">🎯 Calibrar puntuaciones</button>
+        <button class="ghost" onclick="launch('titles')">🏷️ Títulos adyacentes</button>
+        <button class="ghost" onclick="launch('batch')">⚙️ Lote puntuable</button>
+        <button class="ghost" onclick="launchWithUrl('contacto')">🤝 Contacto (empresa)</button>
       </div>
       <div class="card" style="margin-top:12px">
         <h2>Perfil / CV</h2>
@@ -219,8 +225,8 @@ async function loadSavedSearches() {
     box.innerHTML = r.searches.map(s =>
       `<div class="job"><b>${esc(s.name)}</b> <small class="mut">${esc(s.query)}</small>
        <div style="margin-top:4px">
-         <button class="ghost" style="width:auto" onclick="toggleSearch('${s.id}',${!s.enabled})">${s.enabled ? '⏸ pausar' : '▶ activar'}</button>
-         <button class="ghost" style="width:auto" onclick="deleteSearch('${s.id}')">🗑 borrar</button>
+         <button class="ghost" style="width:auto" onclick="toggleSearch('${esc(s.id)}',${!s.enabled})">${s.enabled ? '⏸ pausar' : '▶ activar'}</button>
+         <button class="ghost" style="width:auto" onclick="deleteSearch('${esc(s.id)}')">🗑 borrar</button>
          ${s.last_run ? `<small class="mut">último ciclo: ${esc(s.last_run)}</small>` : '<small class="mut">sin ciclos aún</small>'}
        </div></div>`).join('');
   } catch(e) { box.innerHTML = '<small class="mut">error: ' + esc(e.message) + '</small>'; }
@@ -297,6 +303,19 @@ function chooseModel() {
   const selected = document.getElementById('modelList').value;
   if (selected) document.getElementById('model').value = selected;
 }
+async function launchWithUrl(command) {
+  // Commands that take a subject rather than a URL (a company, a title):
+  // reuse the same field, since a company name is also a valid argument shape.
+  const inp = document.getElementById('url');
+  const args = inp.value.trim();
+  if (!args) { alert('Escribe el argumento (por ejemplo la empresa) y pulsa de nuevo'); return; }
+  inp.value = '';
+  const meta = await api('/api/jobs', {method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({command, args, model: document.getElementById('model').value.trim() || null})});
+  select(meta.id);
+  refreshJobs();
+}
 async function saveModel() {
   const model = document.getElementById('model').value.trim();
   try {
@@ -318,9 +337,9 @@ async function loadAuth() {
   try {
     const a = await api('/api/auth');
     const line = (a.raw || '').trim().split('\n')[0] || '';
-    box.innerHTML = '<small class="mut">' + (line || 'sin datos') + '</small>' +
+    box.innerHTML = '<small class="mut">' + esc(line || 'sin datos') + '</small>' +
       '<pre style="white-space:pre-wrap;font-size:12px;max-height:140px;overflow:auto">' +
-      (a.raw || '').replace(/[<>&]/g, c => ({'<':'&lt;','>':'&gt;','&':'&amp;'}[c])) + '</pre>';
+      esc(a.raw || '') + '</pre>';
   } catch(e) { box.textContent = 'error: ' + e.message; }
 }
 async function refreshJobs() {
@@ -331,9 +350,9 @@ async function refreshJobs() {
   const box = document.getElementById('joblist');
   if (!jobs.length) { box.innerHTML = '<small class="mut">sin trabajos</small>'; return; }
   box.innerHTML = jobs.map(j =>
-    `<div class="job${j.id===active?' sel':''}" onclick="select('${j.id}')">
-       <span class="dot ${j.status}"></span><b>/${j.command}</b>
-       <div class="t">${new Date(j.created*1000).toLocaleString()} · ${j.status}</div>
+    `<div class="job${j.id===active?' sel':''}" onclick="select('${esc(j.id)}')">
+       <span class="dot ${esc(j.status)}"></span><b>/${esc(j.command)}</b>
+       <div class="t">${new Date(j.created*1000).toLocaleString()} · ${esc(j.status)}</div>
      </div>`).join('');
 }
 function select(id) {
