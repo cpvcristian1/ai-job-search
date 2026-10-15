@@ -32,11 +32,18 @@ A role that fails this gate is not scored and not drafted. Everything below appl
 
 ## Language Gate — run before scoring
 
-This gate checks a posting's language requirements against what the candidate actually speaks. It is not one of the five Scoring Dimensions below - it runs before them, structured the same way as the Eligibility Gate above: read the posting, classify against profile data, and treat a hard mismatch as FAIL before scoring. Its verdict is tracked downstream: `/rank` records the result as `language_gate` (PASS/FAIL/FLAG) with a supporting `language_note`, persists both into `seen_jobs.json`, and treats a FAIL as a shortlist veto; `/scrape` surfaces the flag in its results table and carries a language-override rule for postings whose ad language differs from the role's working language. `/apply`'s language detection (Step 1, which extracts a posting's required language generically) feeds this same check.
+This gate checks the language a posting is written in against what the candidate actually works in. It is not one of the five Scoring Dimensions below - it runs before them, structured the same way as the Eligibility Gate above: read the posting, classify against profile data, and treat a hard mismatch as FAIL before scoring. Its verdict is tracked downstream: `/rank` records the result as `language_gate` (PASS/FAIL/FLAG) with a supporting `language_note`, persists both into `seen_jobs.json`, and treats a FAIL as a shortlist veto; `/scrape` surfaces the flag in its results table. `/apply`'s language detection (Step 0) feeds this same check. The canonical language rule is defined in `03-writing-style.md` ("Multi-language Applications"); this gate applies it.
 
-Read the posting's language requirements as stated for **the role itself** — not the language the ad happens to be written in. A posting written in a language you don't work in, for a role that only needs languages you do work in on the job, passes fine; only an explicit job-condition requirement ("fluent X required," "must communicate with the Y team in Z") triggers this check. For each language the posting requires as a job condition, compare it against your Languages table in CLAUDE.md / `01-candidate-profile.md`:
+**Primary check — the language the ad is written in.** Look up the language of the posting itself in the `Languages` table of `01-candidate-profile.md`. An explicit `CV language:` line in `CLAUDE.md` overrides the table when it is defined.
 
-| Posting requirement vs. your Languages table | Verdict |
+| Posting's language vs. your Languages table | Verdict |
+|---|---|
+| The posting is written in a language **not on your table** (and no `CV language:` override applies) | **FAIL — hard stop.** Do not score, do not draft anything. Discard the offer, and tell the user which language the ad is in and that this is why it was dropped. |
+| The posting is written in a language **on your table** | **PASS.** Write the CV and the cover letter in that language. |
+
+**Secondary check — languages the posting requires as a job condition.** Separately from the ad's own language, read any language the role itself demands ("fluent X required," "must communicate with the Y team in Z"). Apply the same table:
+
+| Role requirement vs. your Languages table | Verdict |
 |---|---|
 | Requires a language **not on your table at all** (e.g. "fluent Polish required," "must communicate with the Warsaw team in Russian," and you list no Polish/Russian row) | **FAIL — hard stop.** Do not score, do not draft. Quote the exact requirement line. |
 | Requires a language you **do** list, but the posting's stated bar (as written — "fluent," "native," "C1+," "business-level") reads as plausibly **higher** than your declared level | **FLAG, then proceed.** Not a fail. Score and draft normally, but surface the gap explicitly in your report to the user (quote both the posting's requirement and your declared level) so they can judge it themselves — bars like "fluent" vary a lot by company and geography, and a recruiter may be flexible. Never silently drop the posting and never silently treat it as a clean pass. |
@@ -44,7 +51,7 @@ Read the posting's language requirements as stated for **the role itself** — n
 
 Judge the level comparison the same way you judge everything else in this framework: read both sides as written and reason about it, don't force either into a rigid scale — CEFR letters, LinkedIn-style buckets ("professional working proficiency"), and plain-English words ("conversational," "fluent," "native") all appear in the wild and don't map onto each other precisely. When genuinely unsure whether a stated bar exceeds the candidate's level, prefer FLAG over a silent PASS — the human is meant to be the tiebreaker, not the gate.
 
-**Worked example:** a candidate whose Languages table lists Spanish (Native) and English (B1/B2). A posting requiring "fluent Russian" → **FAIL**, Russian isn't declared at all. A posting requiring "fluent English" → **FLAG**, English is declared but "fluent" plausibly exceeds B1/B2 — score and draft the application, but tell the candidate this posting's bar may be a stretch and let them decide. A posting requiring "conversational English" or unspecified English → **PASS**, B1/B2 clears a "conversational" bar cleanly.
+**Worked example:** a candidate whose Languages table lists Spanish (Native) and English (B1/B2). A posting written in German → **FAIL** on the primary check, German isn't declared at all — the offer is discarded and nothing is drafted. A posting written in English requiring "fluent Russian" → **FAIL** on the secondary check, Russian isn't declared at all. A posting written in English requiring "fluent English" → **FLAG**, English is declared but "fluent" plausibly exceeds B1/B2 — score and draft the application, but tell the candidate this posting's bar may be a stretch and let them decide. A posting written in English requiring "conversational English" or unspecified English → **PASS**, B1/B2 clears a "conversational" bar cleanly.
 
 ## Scoring Dimensions
 
@@ -90,6 +97,8 @@ Does the role and company culture match the behavioral profile?
 
 **Red flags to research:** Department disorganization, work dominated by maintenance over development, poor chemistry with leadership, culture mismatches. Check reviews, media coverage, LinkedIn connections, and network contacts for insider perspective.
 
+**If `02-behavioral-profile.md` is empty (no scored evaluation):** this dimension is **not scored**. Remove it from the calculation, renormalize the remaining weights (see Weighting), and mark the report as **partial** in the Output Format.
+
 ### 4. Location & Logistics (Pass/Fail + Notes)
 - Within commute range: PASS
 - Remote with occasional office: PASS
@@ -122,6 +131,8 @@ Does this role advance career goals and contain tasks that energize?
 - **Professional development**: [YOUR_GROWTH_PRIORITIES]
 
 ### 6. Salary Benchmark (Optional)
+
+Informational only: the salary benchmark does **not** affect the fit score. It reflects the candidate's personal preference and market context, not the quality of the job match, so it is excluded from the number above.
 
 If the salary lookup tool is configured (`salary_data.json` exists), look up the company:
 ```
@@ -158,7 +169,9 @@ Present the evaluation as:
 | Location | PASS/FAIL | [brief note] |
 | Career Alignment | XX/100 | [brief note] |
 
-**Overall Score: XX/100** (weighted average of scored dimensions)
+**Salary Benchmark (informational, not scored):** [brief note] — excluded from the score (candidate preference, not job-match quality).
+
+**Overall Score: XX/100** (weighted average of the four scored dimensions: Technical Skills 30%, Experience Match 25%, Behavioral Fit 15%, Career Alignment 30%. If Behavioral Fit is not scored because `02` is empty, the score is marked **partial** and computed over the renormalized weights: Technical Skills 35.3%, Experience Match 29.4%, Career Alignment 35.3%.)
 
 ### Verdict: [Strong Fit / Good Fit / Moderate Fit / Weak Fit / Poor Fit]
 
@@ -253,7 +266,15 @@ consumer benefits.
 - Behavioral Fit: 15%
 - Career Alignment: 30%
 
+**If Behavioral Fit is not scored** (because `02-behavioral-profile.md` is empty), renormalize the remaining weights so they sum to 100%:
+- Technical Skills: 30/85 → **35.3%**
+- Experience Match: 25/85 → **29.4%**
+- Career Alignment: 30/85 → **35.3%**
+
+The report is marked **partial** in this case.
+
 (Location is pass/fail, not weighted)
+(Salary is informational, not weighted)
 
 ## Thresholds
 - **Strong Fit** (75+): Definitely apply, tailor everything

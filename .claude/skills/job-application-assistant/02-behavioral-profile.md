@@ -6,6 +6,7 @@ framework_version: 1.0.0
 
 <!-- SETUP: This file is populated by running /setup -->
 <!-- You can use results from PI, DISC, Myers-Briggs, StrengthsFinder, or a self-assessment -->
+<!-- GATE (SKILL.md Step 0): behavioral data is optional, but if 01-candidate-profile.md is still unfilled the whole workflow stops first. If this file is empty (no scored evaluation), Behavioral Fit is not scored in 04-job-evaluation.md; the remaining dimensions are renormalized and the report is marked partial. -->
 
 ## Overview
 [YOUR_NAME]'s behavioral assessment identifies them as a **[PROFILE_TYPE]** pattern. [1-2 SENTENCE_SUMMARY].

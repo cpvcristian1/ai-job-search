@@ -130,9 +130,8 @@ The font wrapper is mandatory — if you just move `\begin{itemize}` outside `\l
 - If you know the team: "Dear [Company] hiring team,"
 - Generic: "Dear [Company]," (avoid "To whom it may concern")
 
-### Length - Hard 1-Page Limit
-- Target: 1 page including signature block
-- Maximum: **never exceed 1 page**
+### Length
+- Follow the length rule in `03-writing-style.md`: the cover letter is **1 page maximum**. This section only gives the word budget that fits it.
 - **Word budget: 250-300 words** of body text (not counting LaTeX markup). This is the safe maximum. 350 words will overflow.
 - **Always count**: opening paragraph + bullet list paragraph + closing paragraph = 3 blocks. Add a 4th only if the others are short.
 - When adding company-specific content, trim other content to compensate rather than adding net length
@@ -148,12 +147,8 @@ The font wrapper is mandatory — if you just move `\begin{itemize}` outside `\l
 - Use `\textbf{Label:}` for category-style bullets
 - A bullet whose text begins with a literal `[` must be braced: `\item {[text]}`. Unbraced, LaTeX parses `[text]` as `\item`'s optional label and renders it off the left page edge, missing from the PDF text layer entirely
 
-### LaTeX Special Characters
-Escape these wherever they appear in body text:
-- Ampersand: `\&` (company names: Brüel \& Kjær, H\&M) - unescaped, the compile fails loudly
-- Percent: `\%` ("grew revenue 30\%") - unescaped, it does **not** fail: everything after the `%` on that line is silently eaten as a LaTeX comment
-- Dollar: `\$`, hash: `\#`, underscore: `\_`
-- Tilde: `\textasciitilde{}`, caret: `\textasciicircum{}`, backslash: `\textbackslash{}`
+## LaTeX Special Characters
+Escape `\&`, `\%`, `\$`, `\#`, `\_` in body text. An unescaped `%` silently truncates the rest of the line and the document still compiles. See `05-cv-templates.md` for the canonical escape table.
 
 ### Non-English Cover Letters
 - Same template structure, just write content in the posting's language

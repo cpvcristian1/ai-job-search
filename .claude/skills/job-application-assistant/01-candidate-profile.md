@@ -6,6 +6,7 @@ framework_version: 1.1.1
 
 <!-- SETUP: This file is populated by running /setup -->
 <!-- After running /setup, all sections will be filled with your actual information -->
+<!-- GATE (SKILL.md Step 0): if any Identity placeholder below is still unfilled, the workflow stops before any evaluation, CV, letter, or interview prep and sends the user to /setup. -->
 
 ## Identity
 - **Name:** [YOUR_NAME]
@@ -18,10 +19,13 @@ framework_version: 1.1.1
 - **Constraints:** [YOUR_COMMUTE_OR_LOCATION_CONSTRAINTS]
 
 ### Languages
-<!-- Every language you can work in professionally, with your honest level. Used by the
-Language Gate in 04-job-evaluation.md and by job-scraper/search-queries.md's query-language
-generation. Omit any language you don't actually work in - an undeclared language is treated as
-a hard no, not a gap to smooth over. -->
+<!-- Source of truth for the languages you work in, with your honest level. The Language Gate
+rule is stated once in 03-writing-style.md ("Multi-language Applications"); this table is what it
+reads. Also used by job-scraper/search-queries.md's query-language generation and by 04/05.
+Omit any language you don't actually work in - an undeclared language is a hard no, not a gap
+to smooth over. If a posting's language is not in this table the offer is discarded; if it is,
+the CV and the cover letter are written in it. An explicit `CV language:` line in CLAUDE.md
+overrides this table. -->
 
 | Language | Level | Notes |
 |----------|-------|-------|
@@ -68,6 +72,6 @@ a hard no, not a gap to smooth over. -->
 - [AWARD] - [EVENT] ([YEAR])
 
 ## References
+<!-- Kept on file for application forms and for an employer on request. The CV has no references
+section (see 05-cv-templates.md), so never print these there. -->
 - [NAME], [TITLE], [COMPANY] ([EMAIL], [PHONE])
-
-More references available upon request.

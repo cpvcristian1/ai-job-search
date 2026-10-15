@@ -5,6 +5,7 @@ framework_version: 1.0.0
 # Interview Preparation Guide
 
 <!-- SETUP: STAR examples are personalized by running /setup based on your actual experience -->
+<!-- GATE (SKILL.md Step 0): if 01-candidate-profile.md is still unfilled, the workflow stops before interview prep. -->
 
 ## STAR Format
 

@@ -16,6 +16,12 @@ framework_version: 1.3.4
 
 When the user provides a job posting (URL or text), follow this workflow:
 
+### Step 0: Profile Gate - stop before any output
+
+Read `.claude/skills/job-application-assistant/01-candidate-profile.md` first. If it is **not filled in** (definition below), stop immediately: tell the user the profile is still empty and that they must run `/setup` before any evaluation, scoring, CV, cover letter, or interview preparation. Do not score, draft, or produce any document. The gate is defined once here; the other profile files only reference it. It applies to every path below, including the Quick Commands.
+
+**"Not filled in" means:** the **Identity** block of `01-candidate-profile.md` holds no real values. Both empty-profile states fail the gate: the fields still carry their `[YOUR_` placeholders (`[YOUR_NAME]`, `[YOUR_ADDRESS]`, `[YOUR_PHONE]`, `[YOUR_EMAIL]`, `[YOUR_LINKEDIN_URL]`, `[YOUR_GITHUB_URL]`, `[YOUR_EMPLOYMENT_STATUS]`, `[YOUR_COMMUTE_OR_LOCATION_CONSTRAINTS]`), or the block is blank because `/reset` restored the file to bare headers. **The gate counts all eight Identity fields - name, location, phone, email, LinkedIn, GitHub, status, and constraints - and a single one of them without a real value cuts the workflow.** The check runs on `01-candidate-profile.md` only. The References example (`[NAME], [TITLE], [COMPANY] ([EMAIL], [PHONE])`) and the generic section rows (`[DEGREE]`, `[JOB_TITLE]`, `[LANGUAGE]`, ...) are format examples, not gate signals.
+
 ### Step 1: Research & Evaluate Fit
 - Fetch the job posting content (use WebFetch for URLs). **A 403 is not a dead end** - follow the escalation order in `09-web-research.md` before concluding a page is unavailable, and prefer the employer's own careers posting over an aggregator listing
 - Keep the **full posting text verbatim** for Step 3b to archive - never a summary
@@ -40,7 +46,7 @@ When the user provides a job posting (URL or text), follow this workflow:
 - Ensure the letter connects specific experience to the role requirements
 
 ### Step 3b: Record the Application
-- Run this once both documents exist. A CV or cover letter drafted alone is not yet an application.
+- Run this once the draft is complete enough to record. Record only when the work exists: a document drafted alone *is* recorded, and the Quick Commands below that produce a single document go through this step. The line is about the tracker's meaning, not about the document count - never record a half-drafted application. An application is recorded once its `drafted` row can be written truthfully, which is exactly what `/apply` Step 6b does for the CV and cover letter written here.
 - Follow **`/apply` Step 6b** (`.claude/commands/apply.md`) exactly: same header, same match-then-update rule, same `drafted` row, same posting archive, same prohibition on touching `job_scraper/seen_jobs.json`. It is stated there once so the two paths cannot drift. Four of its values are named in `/apply`'s own terms: `cv_file`/`cover_letter_file` are the paths written in Steps 2 and 3 here, `source` is the posting URL from Step 1, `deadline` is the application deadline from the posting text Step 1 keeps verbatim (empty when the posting states none - never guess one), and the posting text item 7 archives is the one Step 1 read.
 - This step exists here because `/scrape` Step 5 routes straight into this skill. Without it, that path writes two documents and records nothing.
 
@@ -72,7 +78,7 @@ When the user provides a job posting (URL or text), follow this workflow:
 
 The user may also ask for individual steps without the full workflow:
 - "Evaluate this job posting" - Step 1 only
-- "Write a CV for [company]" - Step 2 only
-- "Write a cover letter for [role] at [company]" - Step 3 only
+- "Write a CV for [company]" - Step 2, then Step 3b to record the application
+- "Write a cover letter for [role] at [company]" - Step 3, then Step 3b to record the application
 - "Help me prepare for an interview at [company]" - Step 4 only
 - "What jobs should I look for?" - Career strategy discussion using profile + evaluation framework

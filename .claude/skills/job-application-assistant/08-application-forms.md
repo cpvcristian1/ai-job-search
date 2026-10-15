@@ -8,6 +8,8 @@ framework_version: 1.0.0
 
 This file governs that third artifact. It is not a document you compile; it is text the candidate pastes.
 
+<!-- GATE (SKILL.md Step 0): if 01-candidate-profile.md is still unfilled, the workflow stops before any form field is drafted. -->
+
 ## When this applies
 
 Trigger it whenever a posting or portal asks for any of:
