@@ -45,6 +45,11 @@ import sys
 import unicodedata
 from pathlib import Path
 
+try:  # sibling style: `python tools/<tool>.py` and `sys.path.insert(0, .../tools)`
+    from _utf8 import force_utf8_output
+except ImportError:  # package style: `from tools import <tool>` needs the repo root on the path
+    from tools._utf8 import force_utf8_output
+
 ROOT = Path(__file__).resolve().parent.parent
 STATE = ROOT / "job_scraper" / "seen_jobs.json"
 
@@ -175,21 +180,8 @@ def audit(path: Path) -> int:
     return 1 if (malformed or duplicates) else 0
 
 
-def _force_utf8_output() -> None:
-    """Write UTF-8 whatever the host's default encoding is.
-
-    A piped stdout on Windows defaults to the ANSI code page (cp1252 on most
-    Western installs), so printing a company, title or file name outside it
-    raised UnicodeEncodeError before the workflow saw any output.
-    """
-    for stream in (sys.stdout, sys.stderr):
-        reconfigure = getattr(stream, "reconfigure", None)  # absent on a StringIO under test
-        if reconfigure:
-            reconfigure(encoding="utf-8")
-
-
 def main() -> int:
-    _force_utf8_output()
+    force_utf8_output()
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--company")
     ap.add_argument("--title")

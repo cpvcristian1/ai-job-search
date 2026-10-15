@@ -385,6 +385,10 @@ def print_validation_report(errors, warnings):
     return 0
 
 
+# This copy stays local on purpose: this file is standalone (no repo imports),
+# and tests/test_tools_utf8_output.py::test_salary_lookup_prints_a_company_outside_cp1252
+# copies ONLY this file to a temp dir and runs it there, so importing
+# tools/_utf8.py would raise ModuleNotFoundError.
 def _force_utf8_output() -> None:
     """Write UTF-8 whatever the host's default encoding is.
 
