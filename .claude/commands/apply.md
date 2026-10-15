@@ -30,6 +30,26 @@ This rule is the input side of the Step 3 Factual Grounding Audit, not a competi
 
 ---
 
+## Step 0b: Confirm the Posting Is Still Live
+
+Run this before any drafting. A vacancy that closed yesterday costs the user an evening of work for nothing.
+
+```
+python3 tools/check_posting_live.py '<URL>' --title "<role title>" --json
+```
+
+**Verdicts and what each one means.**
+
+- **`live`** - continue.
+- **`closed`** - the role is gone. **Stop and tell the user**, quoting the `reason` (the HTTP status, the exact closed marker found in the page, or both). Offer to look for the employer's other openings via `WebSearch`. Do not draft from the text of a closed posting, and do not draft from its title either - that is the fabrication path Step 0 already forbids. A closed verdict is the user's call to override: ATS pages sometimes keep a stale banner while the requisition is still open, so if they want to proceed, proceed.
+- **`unreachable`** - could not tell. **Continue**, and record the reason as an observation. Never block on this verdict: a false "closed" here loses the user a real opportunity.
+
+**Do not skip this step, and do not re-run it for a URL already fetched** unless the first attempt returned `unreachable`. Re-fetching changes nothing about what the next steps read.
+
+**A `200` is not proof of life.** This step exists because ATS pages keep serving filled vacancies under a live-looking URL; the tool scans the body for the closed markers those pages actually show, not just the status code. Skipping it makes `/apply` the most expensive way to find out a role closed last week.
+
+---
+
 ## Step 1: DRAFTER - Evaluate Fit
 
 Read the evaluation framework:
