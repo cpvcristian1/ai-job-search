@@ -128,8 +128,8 @@ After creating or updating a CV or cover letter, re-read the generated file and 
 - [ ] No spelling or grammar errors
 - [ ] Agentic coding / AI tooling references mention **Claude Code** by name
 - [ ] Cover letter is addressed to the correct person (or "Dear Hiring Manager" if unknown)
-- [ ] Cover letter fits approximately one page
-- [ ] CV section headings (`\section{...}`) and the References boilerplate line match the CV's language, not left as the English template defaults (see `05-cv-templates.md`)
+- [ ] Cover letter is exactly 1 page (1 page maximum per `06-cover-letter-templates.md`)
+- [ ] CV section headings (`\section{...}`) match the CV's language, not left as the English template defaults (see `05-cv-templates.md`); the CV has no references section - `01-candidate-profile.md` keeps references for application forms or an employer on request
 
 ### Compiled PDF verification (MANDATORY - never skip)
 Both documents MUST be compiled and visually inspected via the Read tool on the PDF output. "Looks fine in the .tex" is not acceptable - LaTeX page-break decisions are unpredictable. Iterate until these all pass:
