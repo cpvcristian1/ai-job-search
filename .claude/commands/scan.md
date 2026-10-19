@@ -1,6 +1,6 @@
 # /scan - Scan public ATS boards for remote-international roles
 
-The Danish portal CLIs cover the local market. This covers companies that hire internationally and publish on an ATS with a public feed.
+The portal CLIs cover the aggregators. This covers companies that hire internationally and publish on an ATS with a public feed - the other half of a remote-worldwide search.
 
 **Argument:** optional company filter (`/scan acme`).
 
@@ -28,7 +28,7 @@ A board that failed is reported per board. **A 404 means the token is wrong or t
 
 Offer `/rank` on the new postings. The scanner writes nothing to `seen_jobs.json` - that file is `/scrape`'s, and mixing two writers into one append-only state file is how dedup breaks.
 
-**Never** present a Greenhouse posting as a Danish-market result, or vice versa. The user's target is both, and the channel column is what keeps them apart.
+**Never** present a Greenhouse posting as an aggregator result, or vice versa. The user's target is both, and the channel column is what keeps them apart.
 
 ## Rules
 

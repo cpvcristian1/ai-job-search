@@ -2,6 +2,8 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#16181d">
 <title>AI Job Search — Panel</title>
 <style>
   :root { --bg:#16181d; --panel:#1f232b; --line:#2e3440; --txt:#e6e9ef; --mut:#9aa3b2;
@@ -45,6 +47,18 @@
   nav button { width:auto; margin:0; }
   section { display:none; } section.on { display:block; }
   small.mut { color:var(--mut); }
+  .filters { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:8px; }
+  .filters input[type=text] { width:auto; flex:1 1 180px; margin:0; }
+  .filters select { width:auto; margin:0; }
+  .filters label { display:flex; align-items:center; gap:6px; font-size:13px; color:var(--mut); }
+  .scroll { overflow-x:auto; }
+  .doclink { font-size:12px; margin-right:6px; }
+  @media (max-width:900px) {
+    main { grid-template-columns:1fr; padding:10px 12px; }
+    header, nav { padding:10px 12px; }
+    #chat { height:44vh; }
+    table { font-size:12px; }
+  }
 </style>
 </head>
 <body>
@@ -126,7 +140,22 @@
       </div>
     </section>
     <section id="s-tracker"><div class="card"><h2>Tracker</h2><div id="tracker">…</div></div></section>
-    <section id="s-offers"><div class="card"><h2>Ofertas vistas</h2><div id="offers">…</div></div></section>
+    <section id="s-offers">
+      <div class="card">
+        <h2>Ofertas</h2>
+        <div class="filters">
+          <input id="ofsearch" type="text" placeholder="Buscar puesto, empresa o skill" oninput="renderOffers()">
+          <select id="ofportal" onchange="renderOffers()">
+            <option value="">Todos los canales</option>
+            <option value="freehire-search">freehire</option>
+            <option value="linkedin-search">linkedin</option>
+            <option value="ats">ATS boards</option>
+          </select>
+          <label><input id="ofremote" type="checkbox" onchange="renderOffers()"> solo remoto</label>
+        </div>
+        <div id="offers" class="scroll">…</div>
+      </div>
+    </section>
     <section id="s-report"><div class="card"><h2>Informe</h2><div id="report">…</div></div></section>
   </div>
   <div class="card">
@@ -303,13 +332,13 @@ function chooseModel() {
   const selected = document.getElementById('modelList').value;
   if (selected) document.getElementById('model').value = selected;
 }
-async function launchWithUrl(command) {
+async function launchWithUrl(command, given) {
   // Commands that take a subject rather than a URL (a company, a title):
   // reuse the same field, since a company name is also a valid argument shape.
   const inp = document.getElementById('url');
-  const args = inp.value.trim();
+  const args = (given || inp.value || '').trim();
   if (!args) { alert('Escribe el argumento (por ejemplo la empresa) y pulsa de nuevo'); return; }
-  inp.value = '';
+  if (!given) inp.value = '';
   const meta = await api('/api/jobs', {method:'POST',
     headers:{'Content-Type':'application/json'},
     body: JSON.stringify({command, args, model: document.getElementById('model').value.trim() || null})});
@@ -398,42 +427,81 @@ async function sendAnswer() {
     headers:{'Content-Type':'application/json'}, body: JSON.stringify({text})});
   refreshJobs(); pollLog();
 }
+let offers = [], profileSkills = new Set();
+async function loadOffers() {
+  try {
+    const r = await api('/api/offers');
+    if (r.empty || !r.offers.length) {
+      document.getElementById('offers').innerHTML = '<small class="mut">Sin ofertas — lanza «Buscar empleos».</small>';
+      return;
+    }
+    offers = r.offers;
+    try { profileSkills = new Set((await api('/api/profile-skills')).skills.map(s => s.toLowerCase())); }
+    catch(e) { profileSkills = new Set(); }
+    renderOffers();
+  } catch(e) { document.getElementById('offers').textContent = 'error: ' + e.message; }
+}
+function renderOffers() {
+  const box = document.getElementById('offers');
+  const q = (document.getElementById('ofsearch').value || '').trim().toLowerCase();
+  const portal = document.getElementById('ofportal').value;
+  const onlyRemote = document.getElementById('ofremote').checked;
+  const rows = offers.filter(o => {
+    if (onlyRemote && !o.remote) return false;
+    if (portal) {
+      const p = o.portal || '';
+      if (portal === 'ats' ? !/greenhouse|lever|ashby|workable|smartrecruiters|workday/i.test(p) : p !== portal) return false;
+    }
+    if (!q) return true;
+    const hay = [o.title, o.company, o.location, (o.skills || []).join(' ')].join(' ').toLowerCase();
+    return hay.includes(q);
+  });
+  if (!rows.length) { box.innerHTML = '<small class="mut">Ninguna oferta con esos filtros.</small>'; return; }
+  box.innerHTML = '<table><tr><th>Fit</th><th>Puesto</th><th>Empresa</th><th>Ubicación</th><th>Score</th><th>Skills</th><th>Estado</th><th>Acciones</th></tr>' +
+    rows.map(o => {
+      const skills = o.skills || [];
+      let cell = '–';
+      if (skills.length && profileSkills.size) {
+        const m = skills.filter(s => profileSkills.has(String(s).toLowerCase()));
+        const x = skills.filter(s => !profileSkills.has(String(s).toLowerCase()));
+        cell = m.map(s => `<span class="badge high">${esc(s)}</span>`).join(' ') +
+          (x.length ? ' ' + x.map(s => `<span class="badge low">${esc(s)}</span>`).join(' ') : '');
+      } else if (skills.length) {
+        cell = '<small class="mut">completa /setup para ver match</small>';
+      }
+      const loc = o.location || '<small class="mut">–</small>';
+      const remote = o.remote ? '<span class="badge high">remoto</span>' : '';
+      const url = o.url ? safeUrl(o.url) : '';
+      return `<tr><td><span class="badge ${esc(o.fit)||''}">${esc(o.fit)||'–'}</span></td>
+        <td>${esc(o.title)}</td><td>${esc(o.company)}</td>
+        <td>${esc(loc)} ${remote}</td>
+        <td>${o.rank_score ?? '–'}</td><td>${cell}</td><td>${esc(o.status)}</td>
+        <td>${url ? `<a href="${esc(url)}" target="_blank">ver</a>` : ''}
+            <button class="ghost" style="width:auto;margin:0;padding:3px 8px;font-size:12px"
+              onclick="applyOffer('${esc(o.url || '')}')">✍️ aplicar</button></td></tr>`;
+    }).join('') + '</table>';
+}
+async function applyOffer(url) {
+  if (!url) { alert('Esta oferta no tiene URL — pega el texto de la oferta en el campo de arriba.'); return; }
+  await launchWithUrl('apply', url);
+}
 async function loadTracker() {
   const box = document.getElementById('tracker');
   try {
     const r = await api('/api/tracker');
     if (r.empty || !r.rows.length) { box.innerHTML = '<small class="mut">Sin tracker todavía — ejecuta /setup primero.</small>'; return; }
     const cols = Object.keys(r.rows[0]);
-    box.innerHTML = `<table><tr>${cols.map(c=>`<th>${esc(c)}</th>`).join('')}</tr>` +
-      r.rows.map(row => `<tr>${cols.map(c=>`<td>${esc(row[c] ?? '')}</td>`).join('')}</tr>`).join('') + '</table>';
+    box.innerHTML = '<div class="scroll"><table><tr>' + cols.map(c=>`<th>${esc(c)}</th>`).join('') + '</tr>' +
+      r.rows.map(row => '<tr>' + cols.map(c => `<td>${cell(row, c)}</td>`).join('') + '</tr>').join('') + '</table></div>';
   } catch(e) { box.textContent = 'error: ' + e.message; }
 }
-async function loadOffers() {
-  const box = document.getElementById('offers');
-  try {
-    const r = await api('/api/offers');
-    if (r.empty || !r.offers.length) { box.innerHTML = '<small class="mut">Sin ofertas — lanza «Buscar empleos».</small>'; return; }
-    let have = null;
-    try { have = new Set((await api('/api/profile-skills')).skills.map(s => s.toLowerCase())); }
-    catch(e) { have = null; }
-    box.innerHTML = '<table><tr><th>Fit</th><th>Puesto</th><th>Empresa</th><th>Score</th><th>Skills</th><th>Estado</th><th></th></tr>' +
-      r.offers.map(o => {
-        const skills = o.skills || [];
-        let cell = '–';
-        if (skills.length && have && have.size) {
-          const m = skills.filter(s => have.has(String(s).toLowerCase()));
-          const x = skills.filter(s => !have.has(String(s).toLowerCase()));
-          cell = m.map(s => `<span class="badge high">${esc(s)}</span>`).join(' ') +
-            (x.length ? ' ' + x.map(s => `<span class="badge low">${esc(s)}</span>`).join(' ') : '');
-        } else if (skills.length && (!have || !have.size)) {
-          cell = '<small class="mut">completa /setup para ver match</small>';
-        }
-        return `<tr><td><span class="badge ${esc(o.fit)||''}">${esc(o.fit)||'–'}</span></td>
-        <td>${esc(o.title)}</td><td>${esc(o.company)}</td>
-        <td>${o.rank_score ?? '–'}</td><td>${cell}</td><td>${esc(o.status)}</td>
-        <td>${o.url?`<a href="${esc(safeUrl(o.url))}" target="_blank">ver</a>`:''}</td></tr>`;
-      }).join('') + '</table>';
-  } catch(e) { box.textContent = 'error: ' + e.message; }
+function cell(row, c) {
+  const v = row[c] ?? '';
+  if (c === 'cv_file' || c === 'cover_letter_file') {
+    if (!v) return '';
+    return `<a class="doclink" href="/api/document?path=${encodeURIComponent(v)}" target="_blank">📄 ${esc(v.split('/').pop())}</a>`;
+  }
+  return esc(v);
 }
 async function loadReport() {
   const box = document.getElementById('report');

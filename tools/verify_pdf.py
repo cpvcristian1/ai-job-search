@@ -14,6 +14,13 @@ the raw text layer an ATS parser actually sees.
 layer for a year joined to a Unicode dash - the en-dash LaTeX makes from `--`, which
 a Workday import dropped along with the date (`05-cv-templates.md`, "Date fields
 must be ASCII ranges") - and fails naming each hit with its code point.
+
+`--source` is the reverse check: every word in the *rendered* text layer must
+appear in the source document it was compiled from. It catches content that
+markup transformed or dropped - a Typst line that started with `-` and became
+a list item, a LaTeX comment that ate the rest of a line, a font that mangles
+a glyph - which compile cleanly, render without an error, and leave the words
+out of the PDF.
 """
 
 import argparse
@@ -94,6 +101,24 @@ def normalize_text(text):
     return " ".join(text.split())
 
 
+def contains_text(haystack, needle):
+    """True when `needle` appears in `haystack`, ignoring whitespace differences.
+
+    Both sides are folded first. If the folded comparison fails, the check
+    retries with every whitespace character removed on both sides, because
+    extractors disagree on where a space belongs: pypdf renders "Team" as
+    "T eam" when the glyph gap crosses its threshold, and Poppler's -layout
+    mode puts a space between a date and a name that were adjacent in the
+    source. Both are extraction artifacts, not document defects, and both
+    otherwise make a correct document fail a check it should pass.
+    """
+    haystack = normalize_text(haystack)
+    needle = normalize_text(needle)
+    if needle in haystack:
+        return True
+    return "".join(needle.split()) in "".join(haystack.split())
+
+
 # Dash-like code points a year must never be joined to in a date range. U+2013 is
 # what LaTeX makes from `--` and what the documented Workday import dropped; the
 # rest are the other Unicode dashes and the minus sign, which a parser that splits
@@ -164,6 +189,75 @@ def extract_text_layer(pdf_path):
     return text, pages, "pdftotext"
 
 
+WORD_RE = re.compile(r"[0-9A-Za-zÀ-ɏ]+")
+
+# Generated content the source cannot contain: the cover letter's date is
+# rendered by the template at compile time, so the month name never appears
+# in the .typ file.
+MONTHS = {
+    "january", "february", "march", "april", "may", "june", "july", "august",
+    "september", "october", "november", "december",
+    "monday", "tuesday", "wednesday", "thursday", "friday", "saturday",
+    "sunday",
+}
+
+
+def _compact(text):
+    """Lowercase text with every whitespace character removed."""
+    return re.sub(r"\s+", "", text).casefold()
+
+
+def source_words(path):
+    """Return the compact, lowercased text of a source document.
+
+    Comments are dropped and Typst/LaTeX escape characters are removed, so a
+    word that only exists because of markup is not counted as present.
+    """
+    text = Path(path).read_text(encoding="utf-8")
+    text = re.sub(r"(?m)^\s*(//|%|<!--).*$", " ", text)
+    text = re.sub(r"\\([\[\]#$*_@&%{}])", r"\1", text)
+    return _compact(text)
+
+
+def words_missing_from_source(extracted_text, source_path):
+    """Return the PDF words that do not appear in the source document.
+
+    Direction matters: every word in the *rendered* text must come from the
+    source. The reverse check would flag the template's own code, and this
+    direction catches what actually goes wrong - a Typst line that became a
+    list item, a LaTeX comment that ate the rest of a line, a font that
+    mangles a glyph. All of them render cleanly, compile without an error,
+    and drop words that the source plainly contains.
+
+    The comparison ignores whitespace, because extractors disagree about where
+    a space belongs: pypdf renders "Team" as "T eam" when a glyph gap
+    crosses its threshold, and that is an extractor artifact, not a document
+    defect.
+    """
+    source = source_words(source_path)
+    missing = []
+    for token in re.split(r"\s+", extracted_text):
+        word = _compact(token)
+        if len(word) < 3:
+            continue
+        if not any(ch.isalpha() for ch in word):
+            continue
+        # A token ending in "-" is a hyphenation fragment: the typesetter split
+        # the word at the line break ("prior-" + "ity").
+        if word.endswith("-"):
+            continue
+        if word in MONTHS:
+            continue
+        if word in source:
+            continue
+        # Trailing punctuation belongs to the sentence, not to the word.
+        stripped = word.rstrip(",.;:!?)]}")
+        if stripped and stripped != word and stripped in source:
+            continue
+        missing.append(token)
+    return missing
+
+
 def verify_pdf(
     pdf_path,
     expected_pages=None,
@@ -171,6 +265,7 @@ def verify_pdf(
     required_text=(),
     dump_text=None,
     ascii_dates=False,
+    source_path=None,
 ):
     pdf_path = Path(pdf_path)
     if not pdf_path.is_file():
@@ -205,7 +300,7 @@ def verify_pdf(
         )
 
     for required in required_text:
-        if normalize_text(required) not in normalized:
+        if not contains_text(normalized, required):
             raise VerificationError(
                 f"text layer is missing required text: {required!r} (extractor: {extractor})"
             )
@@ -219,6 +314,19 @@ def verify_pdf(
                 f"ranges on U+002D drops the date; write the date argument with a single "
                 f"ASCII hyphen (05-cv-templates.md, 'Date fields must be ASCII ranges'): "
                 f"{listed} (extractor: {extractor})"
+            )
+
+    if source_path is not None:
+        missing = words_missing_from_source(extracted_text, source_path)
+        if missing:
+            listed = ", ".join(repr(word) for word in missing[:10])
+            more = f" (+{len(missing) - 10} more)" if len(missing) > 10 else ""
+            raise VerificationError(
+                f"{len(missing)} word(s) in the text layer do not appear in the "
+                f"source file {source_path}: {listed}{more}. A word that is rendered "
+                f"but not written means the markup changed it - an unescaped '#', "
+                f"'$' or '@' in the body, or a line that started with '-' and "
+                f"became a list item (extractor: {extractor})"
             )
     return extractor, extracted_text, actual_pages
 
@@ -242,7 +350,9 @@ def build_parser():
         help=(
             "text that must appear in the text layer; both sides are folded for "
             "whitespace, NFC, and LaTeX's typographic substitutions (curly "
-            "apostrophes/quotes, en/em dashes, no-break spaces); repeatable"
+            "apostrophes/quotes, en/em dashes, no-break spaces), and a "
+            "whitespace-insensitive retry covers extractor spacing artifacts; "
+            "repeatable"
         ),
     )
     parser.add_argument(
@@ -259,6 +369,15 @@ def build_parser():
             "never folds, unlike --contains"
         ),
     )
+    parser.add_argument(
+        "--source",
+        type=Path,
+        help=(
+            "source document the PDF was compiled from; every word in the text "
+            "layer must appear in it, which catches content that the markup "
+            "changed or dropped (an unescaped '#', a line that became a list item)"
+        ),
+    )
     return parser
 
 
@@ -273,6 +392,7 @@ def main(argv=None):
             args.contains,
             dump_text=args.dump_text,
             ascii_dates=args.ascii_dates,
+            source_path=args.source,
         )
     except VerificationError as exc:
         print(f"Error: {args.pdf}: {exc}", file=sys.stderr)

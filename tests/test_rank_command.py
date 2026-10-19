@@ -177,8 +177,8 @@ class RankCommandSpec(unittest.TestCase):
     def test_sweep_parses_stored_deadlines_defensively(self):
         """Rule 6's expiry sweep mutates status automatically from stored
         deadline values, and portals have shipped non-ISO shapes into
-        seen_jobs.json ("ASAP" from jobindex, DD.MM.YYYY from jobbank,
-        free text from jobdanmark's detail fallback). /outcome carries a
+        seen_jobs.json ("ASAP" from freehire, DD.MM.YYYY from another board,
+        free text from a detail fallback). /outcome carries a
         defensive date-parse rule for mere display; the command that
         silently changes state needs one at least as much."""
         text = COMMAND.read_text(encoding="utf-8")

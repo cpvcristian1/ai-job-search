@@ -5,6 +5,7 @@ dashboard diffs them against the profile so the Offers tab can show
 green matched / red missing chips. LinkedIn offers carry no skills and
 show no chips; an empty profile (no /setup yet) shows a hint instead.
 """
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -72,6 +73,73 @@ class ReadOffersCase(unittest.TestCase):
         bad = self.tmp / "seen_jobs.json"
         bad.write_text("{no es json", encoding="utf-8")
         self.assertEqual(server.read_offers(str(bad)), [])
+
+    def test_offers_expose_location_and_remote(self):
+        """The offer list is the product: without the place, "remote jobs
+        worldwide" is a claim the UI cannot show or filter on."""
+        import server
+        path = self.tmp / "seen_jobs.json"
+        path.write_text(json.dumps({"seen": {
+            "acme-1": {"title": "AI Engineer", "company": "Acme",
+                       "location": "Remote - Worldwide", "remote": True},
+            "acme-2": {"title": "Data Scientist", "company": "Acme",
+                       "location": "Berlin, Germany", "remote": False},
+        }}), encoding="utf-8")
+        offers = server.read_offers(str(path))
+        by_title = {o["title"]: o for o in offers}
+        self.assertEqual(by_title["AI Engineer"]["location"], "Remote - Worldwide")
+        self.assertTrue(by_title["AI Engineer"]["remote"])
+        self.assertEqual(by_title["Data Scientist"]["location"], "Berlin, Germany")
+        self.assertFalse(by_title["Data Scientist"]["remote"])
+
+    def test_a_missing_remote_flag_is_not_remote(self):
+        import server
+        path = self.tmp / "seen_jobs.json"
+        path.write_text(json.dumps({"seen": {
+            "acme-1": {"title": "AI Engineer", "company": "Acme"},
+        }}), encoding="utf-8")
+        offers = server.read_offers(str(path))
+        self.assertFalse(offers[0]["remote"])
+        self.assertIsNone(offers[0]["location"])
+
+
+class ResolveDocumentCase(unittest.TestCase):
+    """The app serves the CV and cover letter the tracker points at.
+
+    The path comes from a CSV the agent wrote, so it is still untrusted
+    input: it must stay inside the document roots and cannot traverse out.
+    """
+
+    def setUp(self):
+        import server
+        self.server = server
+
+    def test_accepts_a_document_inside_the_roots(self):
+        target = REPO / "cv" / "_document_test.pdf"
+        target.write_bytes(b"%PDF-1.4 test")
+        self.addCleanup(target.unlink, missing_ok=True)
+        path = self.server.resolve_document("cv/_document_test.pdf")
+        self.assertTrue(path.endswith("_document_test.pdf"))
+
+    def test_refuses_traversal(self):
+        for bad in ("../secrets.txt", "cv/../../etc/passwd", "cv/..\\..\\secrets"):
+            with self.subTest(path=bad):
+                with self.assertRaises(ValueError):
+                    self.server.resolve_document(bad)
+
+    def test_refuses_a_path_outside_the_roots(self):
+        for bad in ("job_search_tracker.csv", "tools/verify_pdf.py", ".env"):
+            with self.subTest(path=bad):
+                with self.assertRaises(ValueError):
+                    self.server.resolve_document(bad)
+
+    def test_refuses_an_absolute_path(self):
+        with self.assertRaises(ValueError):
+            self.server.resolve_document("C:/Windows/win.ini")
+
+    def test_a_missing_file_is_not_found(self):
+        with self.assertRaises(FileNotFoundError):
+            self.server.resolve_document("cv/does_not_exist.pdf")
 
 
 if __name__ == "__main__":

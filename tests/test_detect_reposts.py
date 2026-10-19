@@ -21,7 +21,7 @@ import detect_reposts as dr
 
 
 def entry(key, company, title, url=None, posted=None, first="2026-01-05",
-          portal="jobindex", status="new"):
+          portal="freehire", status="new"):
     e = {"company": company, "title": title, "url": url or ("https://x.dk/%s" % key),
          "portal": portal, "status": status, "first_seen": first}
     if posted is not None:

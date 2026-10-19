@@ -1,8 +1,8 @@
-# CI for the framework itself: LaTeX smoke compiles, skill/command lint,
+# CI for the framework itself: Typst smoke compiles, skill/command lint,
 # CLI typechecks, and (upstream only) placeholder integrity.
 #
 # Fork-friendly by design: forks personalize CLAUDE.md, the skill files, and
-# cv/main_example.tex via /setup, so the placeholder-integrity job and the
+# cv/main_example.typ via /setup, so the placeholder-integrity job and the
 # exact page-count/content assertions run only on the upstream template repo.
 # Compile success, lint correctness, and an extractable PDF text layer are
 # asserted everywhere.
@@ -108,74 +108,42 @@ jobs:
         with:
           fail-on-severity: high
 
-  latex-smoke:
-    # Two legs. texlive/texlive:latest tracks current TeX Live (moderncv 2.5+);
-    # debian:bookworm compiles on apt-packaged TeX Live 2022 with moderncv
-    # 2.3.1 - the environment #242 hit and the one texlive:latest can never
-    # catch a regression in, because it never shipped the old class. The
-    # README's Linux setup path is apt, so both ends of the moderncv range
-    # users actually have stay compiled.
-    name: Compile example CV and cover letter (${{ matrix.leg.name }})
+  typst-smoke:
+    # Typst is the document toolchain: one binary, no TeX distribution, no
+    # engine matrix. The example documents are compiled with the bundled
+    # fonts and their text layer is checked, because a CV that renders but
+    # extracts as garbage is the failure that reaches a recruiter.
+    name: Compile example CV and cover letter (Typst)
     runs-on: ubuntu-latest
-    container: ${{ matrix.leg.container }}
-    strategy:
-      fail-fast: false
-      matrix:
-        leg:
-          - name: texlive-latest
-            container: texlive/texlive:latest
-          - name: debian-bookworm
-            container: debian:bookworm
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
-      - name: Install apt-packaged TeX Live (bookworm leg)
-        if: matrix.leg.name == 'debian-bookworm'
-        # --no-install-recommends keeps the leg lean, so the two font packages
-        # must then be named explicitly: moderncv loads fontawesome5, which apt
-        # ships in texlive-fonts-extra (lualatex dies fatally without it), and
-        # hyperref's xetex driver probes the pzdr metrics from
-        # texlive-fonts-recommended (the cover letter fails without it).
+      - name: Install Typst
         run: |
-          apt-get update
-          apt-get install -y --no-install-recommends \
-            texlive-luatex texlive-latex-extra texlive-xetex \
-            texlive-fonts-extra texlive-fonts-recommended \
-            poppler-utils python3
-      - name: Install PDF inspection tools
+          curl -fsSL -o typst.tar.xz \
+            https://github.com/typst/typst/releases/download/v0.15.1/typst-x86_64-unknown-linux-musl.tar.xz
+          echo "a6d077d0a95eed5a2eba715b2dae06be954f624ccbf85758a03f389ded33118c  typst.tar.xz" | sha256sum -c -
+          tar -xJf typst.tar.xz
+          sudo install -m755 typst-x86_64-unknown-linux-musl/typst /usr/local/bin/typst
+          typst --version
+      - name: Install pypdf (text-layer extraction)
+        run: python3 -m pip install --quiet pypdf
+      - name: Compile CV example
         run: |
-          if ! command -v pdfinfo >/dev/null || ! command -v pdftotext >/dev/null; then
-            apt-get update
-            apt-get install -y --no-install-recommends poppler-utils
-          fi
-      - name: Compile CV example (lualatex)
+          typst compile --font-path fonts cv/main_example.typ cv/main_example.pdf
+          test -f cv/main_example.pdf
+      - name: Compile cover letter example
         run: |
-          cd cv
-          lualatex -interaction=nonstopmode -halt-on-error main_example.tex
-          test -f main_example.pdf
-          if grep -q '^!' main_example.log; then
-            echo '::error::lualatex reported errors compiling cv/main_example.tex'
-            grep -A3 '^!' main_example.log
-            exit 1
-          fi
-      - name: Compile cover letter example (xelatex)
-        run: |
-          cd cover_letters
-          xelatex -interaction=nonstopmode -halt-on-error cover_example.tex
-          test -f cover_example.pdf
-          if grep -q '^!' cover_example.log; then
-            echo '::error::xelatex reported errors compiling cover_letters/cover_example.tex'
-            grep -A3 '^!' cover_example.log
-            exit 1
-          fi
+          typst compile --font-path fonts cover_letters/cover_example.typ cover_letters/cover_example.pdf
+          test -f cover_letters/cover_example.pdf
       - name: Verify extractable PDF text
         run: |
-          python3 tools/verify_pdf.py cv/main_example.pdf --min-chars 100
-          python3 tools/verify_pdf.py cover_letters/cover_example.pdf --min-chars 100
+          python3 tools/verify_pdf.py cv/main_example.pdf --min-chars 100 --source cv/main_example.typ
+          python3 tools/verify_pdf.py cover_letters/cover_example.pdf --min-chars 100 --source cover_letters/cover_example.typ
       - name: Assert stock PDF structure (upstream template only)
         if: github.repository == 'MadsLorentzen/ai-job-search'
         run: |
           python3 tools/verify_pdf.py cv/main_example.pdf \
-            --pages 2 \
+            --pages 1 \
             --ascii-dates \
             --contains '[your.email@example.com]' \
             --contains 'Professional Experience' \
@@ -244,9 +212,9 @@ jobs:
             fi
           }
           check CLAUDE.md '\[YOUR_NAME\]'
-          check cv/main_example.tex '\\name{\[First\]}{\[Last\]}'
-          check cv/main_example.tex '\\email{\[your\.email@example\.com\]}'
-          check cover_letters/cover_example.tex '\[YOUR NAME\]'
+          check cv/main_example.typ '\\\[First\\\]'
+          check cv/main_example.typ 'your\.email\\@example\.com'
+          check cover_letters/cover_example.typ '\[YOUR NAME\]'
           check .claude/skills/job-application-assistant/01-candidate-profile.md '\[YOUR_EMAIL\]'
           check .claude/skills/job-application-assistant/04-job-evaluation.md '\[YOUR_PRIMARY_SKILLS\]'
           exit $fail

@@ -219,15 +219,15 @@ class Sweep(RankStateCase):
         """Portals have shipped "ASAP", DD.MM.YYYY and free text into this field."""
         self.write_state(
             {
-                "asap": entry(status="ranked", deadline="ASAP", portal="jobindex-search"),
-                "euro": entry(status="ranked", deadline="31.08.2026", portal="jobbank-search"),
+                "asap": entry(status="ranked", deadline="ASAP", portal="freehire-search"),
+                "euro": entry(status="ranked", deadline="31.08.2026", portal="linkedin-search"),
             }
         )
         out = self.run_tool("sweep", "--write")
         self.assertEqual(out["newly_expired"], [])
         self.assertEqual(
             sorted(r["portal"] for r in out["unparseable_deadlines"]),
-            ["jobbank-search", "jobindex-search"],
+            ["freehire-search", "linkedin-search"],
             "a bad stored value is traced back to the portal that wrote it",
         )
         self.assertTrue(all(e["status"] == "ranked" for e in self.read_state().values()))
@@ -268,7 +268,7 @@ class RepostExclusion(RankStateCase):
             "title": "Data Analyst",
             "company": "Acme",
             "url": "https://example.com/acme/11111",
-            "portal": "jobindex",
+            "portal": "freehire",
             "posted_date": "2026-01-10",
             "status": "ranked",
         }

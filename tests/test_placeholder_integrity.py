@@ -16,6 +16,7 @@ the sentinels exist in the pristine files, and (c) that simulating the
 guard actually fires on the failure it exists to catch.
 """
 import os
+import re
 import unittest
 from pathlib import Path
 
@@ -23,24 +24,29 @@ UPSTREAM = "MadsLorentzen/ai-job-search"
 
 REPO = Path(__file__).resolve().parent.parent
 CI = REPO / ".github" / "workflows" / "ci.yml"
-EXAMPLE_CV = REPO / "cv" / "main_example.tex"
+EXAMPLE_CV = REPO / "cv" / "main_example.typ"
 PROFILE = REPO / ".claude" / "skills" / "job-application-assistant" / "01-candidate-profile.md"
 
-# The literal sentinel strings (unescaped) that ci.yml's grep patterns match.
-CV_SENTINELS = ["\\name{[First]}{[Last]}", "\\email{[your.email@example.com]}"]
+# The literal sentinel strings the CI grep patterns must match. Both sit in
+# the data the CV template renders: the name in the header block, the email
+# in the contact line.
+CV_SENTINELS = ["\\[First\\]", "your.email\\@example.com"]
 PROFILE_SENTINEL = "[YOUR_EMAIL]"
+
+# `check <file> '<grep pattern>'` lines from ci.yml.
+CHECK_LINE = re.compile(r"^\s*check\s+(\S+)\s+'([^']*)'\s*$", re.MULTILINE)
 
 
 def personalize_cv(text: str) -> str:
     """Apply /setup Step 3.8's documented edit: replace placeholder personal
-    data with a real name and contact info. Header comments and hyperref
-    metadata are not personal data, so they are deliberately left alone -
-    that is exactly why a comment-located sentinel guards nothing."""
+    data with a real name and contact info. The stock Typst template keeps
+    the placeholders in the header block and the contact line, and /setup
+    rewrites exactly those."""
     return (
-        text.replace("\\name{[First]}{[Last]}", "\\name{Jane}{Doe}")
-        .replace("[Your Address, City, Country]", "Some Street 1, Aarhus, Denmark")
-        .replace("[+XX XXXXXXXXXX]", "+45 12345678")
-        .replace("[your.email@example.com]", "jane.doe@example.org")
+        text.replace("\\[First\\] \\[Last\\]", "Jane Doe")
+        .replace("\\[Your Address, City, Country\\]", "Some Street 1, Aarhus, Denmark")
+        .replace("\\[+XX XXXXXXXXXX\\]", "+45 12345678")
+        .replace("your.email\\@example.com", "jane.doe@example.org")
     )
 
 
@@ -52,18 +58,18 @@ class TestCvSentinelsAreDataLocated(unittest.TestCase):
     def setUp(self):
         self.ci = CI.read_text(encoding="utf-8")
         self.cv = EXAMPLE_CV.read_text(encoding="utf-8")
+        self.checks = CHECK_LINE.findall(self.ci)
 
     def test_ci_checks_the_name_and_email_data_lines(self):
-        self.assertIn(
-            "check cv/main_example.tex '\\\\name{\\[First\\]}{\\[Last\\]}'",
-            self.ci,
-            "ci.yml must assert the sentinel inside the \\name{} data line",
-        )
-        self.assertIn(
-            "check cv/main_example.tex '\\\\email{\\[your\\.email@example\\.com\\]}'",
-            self.ci,
-            "ci.yml must assert the sentinel inside the \\email{} data line",
-        )
+        patterns = [p for f, p in self.checks if f == "cv/main_example.typ"]
+        self.assertTrue(patterns, "ci.yml must check a sentinel in cv/main_example.typ")
+        for sentinel in CV_SENTINELS:
+            with self.subTest(sentinel=sentinel):
+                self.assertTrue(
+                    any(re.search(p, self.cv) for p in patterns),
+                    f"ci.yml has no grep pattern that matches the sentinel {sentinel!r} "
+                    f"in cv/main_example.typ; checked patterns: {patterns}",
+                )
 
     def test_pristine_cv_carries_both_sentinels(self):
         for sentinel in CV_SENTINELS:

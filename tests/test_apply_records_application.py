@@ -395,7 +395,7 @@ class FallbackGlobFindsOneRolesDocuments(unittest.TestCase):
     #291, added by hand, or by /outcome's own outside-the-workflow path -
     both readers fall back to a glob. A company-prefix glob matches both
     roles and the first hit wins silently: /outcome copies it to
-    `cv_draft.tex`, and its own "leave an existing archived file" rule then
+    `cv_draft.typ`, and its own "leave an existing archived file" rule then
     makes the wrong answer permanent (#443).
 
     The globs are extracted from the specs rather than restated here, so
@@ -440,7 +440,7 @@ class FallbackGlobFindsOneRolesDocuments(unittest.TestCase):
         company = ArchiveNameIsOnePathComponent.derive(self.COMPANY, "").rstrip("_")
         return glob.replace("<company>_<role>", stem).replace("<company>", company)
 
-    def drafted_files(self, ext=".tex"):
+    def drafted_files(self, ext=".typ"):
         """Exactly what /apply Step 5 leaves in cv/ for two roles at one company."""
         return [
             "cv/main_%s%s" % (ArchiveNameIsOnePathComponent.derive(self.COMPANY, r), ext)
@@ -463,9 +463,9 @@ class FallbackGlobFindsOneRolesDocuments(unittest.TestCase):
                         % (path.name, cv_glob, hits, role),
                     )
 
-    def test_the_glob_finds_a_non_tex_template(self):
-        """`/add-template` makes `.typ` a real output; a hardcoded `.tex` misses it."""
-        on_disk = self.drafted_files(ext=".typ")
+    def test_the_glob_finds_a_non_typ_template(self):
+        """`/add-template` makes `.tex` a real output too; a hardcoded `.typ` misses it."""
+        on_disk = self.drafted_files(ext=".tex")
         cv_glob = next(
             g for g in self.globs(OUTCOME, "## Step 3: Archive the Application Materials")
             if g.startswith("cv/")

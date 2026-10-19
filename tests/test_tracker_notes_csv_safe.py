@@ -82,9 +82,9 @@ class NotesShapeUnderTheShippedReader(unittest.TestCase):
         self.assertEqual(len(rows), 1, "the note must not end the row early")
         row = rows[0]
         self.assertIsNone(row.get(None), "the row must be no wider than the header")
-        self.assertEqual(row["cv_file"], "cv/main_acme_data_scientist.tex")
+        self.assertEqual(row["cv_file"], "cv/main_acme_data_scientist.typ")
         self.assertEqual(
-            row["cover_letter_file"], "cover_letters/cover_acme_data_scientist.tex"
+            row["cover_letter_file"], "cover_letters/cover_acme_data_scientist.typ"
         )
         self.assertEqual(row["source"], "linkedin")
 
@@ -96,7 +96,7 @@ class NotesShapeUnderTheShippedReader(unittest.TestCase):
             with self.subTest(note=note):
                 row = self._parse(note)[0]
                 self.assertIsNotNone(row.get(None), "the comma must widen the row")
-                self.assertNotEqual(row["cv_file"], "cv/main_acme_data_scientist.tex")
+                self.assertNotEqual(row["cv_file"], "cv/main_acme_data_scientist.typ")
                 self.assertNotEqual(row["source"], "linkedin")
 
     def test_a_line_break_in_the_note_splits_the_row_in_two(self):
@@ -123,8 +123,8 @@ class NotesShapeUnderTheShippedReader(unittest.TestCase):
                 "",
                 "8",
                 notes,
-                "cv/main_acme_data_scientist.tex",
-                "cover_letters/cover_acme_data_scientist.tex",
+                "cv/main_acme_data_scientist.typ",
+                "cover_letters/cover_acme_data_scientist.typ",
                 "linkedin",
                 "2026-09-30",
             ]

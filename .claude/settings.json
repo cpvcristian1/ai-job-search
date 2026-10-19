@@ -2,10 +2,6 @@
   "permissions": {
     "allow": [
       "Skill(job-application-assistant)",
-      "Bash(bun run .agents/skills/jobbank-search/cli/src/cli.ts:*)",
-      "Bash(bun run .agents/skills/jobdanmark-search/cli/src/cli.ts:*)",
-      "Bash(bun run .agents/skills/jobindex-search/cli/src/cli.ts:*)",
-      "Bash(bun run .agents/skills/jobnet-search/cli/src/cli.ts:*)",
       "Bash(bun run .agents/skills/linkedin-search/cli/src/cli.ts:*)",
       "Bash(bun run .agents/skills/freehire-search/cli/src/cli.ts:*)",
       "Bash(python salary_lookup.py:*)",
@@ -18,7 +14,9 @@
       "Bash(python3 tools/verify_pdf.py:*)",
       "Bash(python tools/verify_layout.py:*)",
       "Bash(python3 tools/verify_layout.py:*)",
-      "Bash(pdftotext:*)"
+      "Bash(pdftotext:*)",
+      "Bash(typst compile:*)",
+      "Bash(typst --version:*)"
     ]
   }
 }

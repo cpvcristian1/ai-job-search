@@ -547,6 +547,8 @@ def read_offers(path=None):
                 "portal": e.get("portal"),
                 "first_seen": e.get("first_seen"),
                 "deadline": e.get("deadline"),
+                "location": e.get("location"),
+                "remote": bool(e.get("remote")),
                 "rank_score": e.get("rank_score"),
                 "rank_verdict": e.get("rank_verdict"),
                 "skills": [s for s in (e.get("skills") or [])
@@ -562,6 +564,43 @@ def read_offers(path=None):
 
     offers.sort(key=sort_key, reverse=False)
     return offers[:500]
+
+
+# ---------------------------------------------------------------- documents
+
+# The files the tracker points at: a tailored CV, its cover letter, and the
+# archived application folder. A path is served only when it is repo-relative,
+# free of traversal, and inside one of these roots.
+DOCUMENT_ROOTS = ("cv", "cover_letters", "documents/applications")
+DOCUMENT_RE = re.compile(
+    r"^(cv|cover_letters|documents/applications)/[A-Za-z0-9._\-/ ]+\.(pdf|typ|tex|md|txt)$"
+)
+CONTENT_TYPES = {
+    ".pdf": "application/pdf",
+    ".md": "text/markdown; charset=utf-8",
+    ".txt": "text/plain; charset=utf-8",
+    ".typ": "text/plain; charset=utf-8",
+    ".tex": "text/plain; charset=utf-8",
+}
+
+
+def resolve_document(relpath):
+    """Return the absolute path of a document the app may serve.
+
+    Raises ValueError for anything that is not a plain repo-relative path
+    inside DOCUMENT_ROOTS, and FileNotFoundError when the file is not there.
+    """
+    rel = (relpath or "").strip()
+    if not rel or ".." in rel or "\\" in rel or rel.startswith("/"):
+        raise ValueError("bad path")
+    if not DOCUMENT_RE.match(rel):
+        raise ValueError("bad path")
+    full = os.path.normpath(os.path.join(ROOT, rel))
+    if not full.startswith(ROOT + os.sep):
+        raise ValueError("bad path")
+    if not os.path.isfile(full):
+        raise FileNotFoundError(rel)
+    return full
 
 
 # ---------------------------------------------------------------- HTTP layer
@@ -642,6 +681,18 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"exists": os.path.exists(REPORT_PATH)})
         elif path == "/api/settings":
             self._json(read_settings())
+        elif path == "/api/document":
+            rel = (qs.get("path", [""])[0] or "")
+            try:
+                full = resolve_document(rel)
+            except ValueError:
+                return self._json({"error": "bad path"}, 400)
+            except FileNotFoundError:
+                return self._json({"error": "not found"}, 404)
+            ext = os.path.splitext(full)[1].lower()
+            ctype = CONTENT_TYPES.get(ext, "application/octet-stream")
+            with open(full, "rb") as f:
+                self._send(200, f.read(), ctype)
         elif path == "/api/models":
             self._json({"models": list_models()})
         elif path == "/api/auth":

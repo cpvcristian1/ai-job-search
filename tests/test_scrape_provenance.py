@@ -80,7 +80,7 @@ class ScrapeProvenanceSpec(unittest.TestCase):
 
 class TestRecencyFallback(unittest.TestCase):
     """Step 1b.3 says to scope to the last 14 days via the portal's recency
-    flag - but not every portal has one (jobdanmark offers no date filter or
+    flag - but not every portal has one (some offer no date filter or
     sort at all), which left the instruction unsatisfiable there: the agent
     either silently skipped the scoping or invented a flag, and inventing a
     flag is exactly what the UNKNOWN_FLAG rejection now errors on (review

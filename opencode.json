@@ -6,10 +6,6 @@
   "permission": {
     "bash": {
       "*": "ask",
-      "bun run .agents/skills/jobbank-search/cli/src/cli.ts*": "allow",
-      "bun run .agents/skills/jobdanmark-search/cli/src/cli.ts*": "allow",
-      "bun run .agents/skills/jobindex-search/cli/src/cli.ts*": "allow",
-      "bun run .agents/skills/jobnet-search/cli/src/cli.ts*": "allow",
       "bun run .agents/skills/linkedin-search/cli/src/cli.ts*": "allow",
       "bun run .agents/skills/freehire-search/cli/src/cli.ts*": "allow",
       "python salary_lookup.py*": "allow",
@@ -22,7 +18,9 @@
       "python3 tools/verify_pdf.py*": "allow",
       "python tools/verify_layout.py*": "allow",
       "python3 tools/verify_layout.py*": "allow",
-      "pdftotext*": "allow"
+      "pdftotext*": "allow",
+      "typst compile*": "allow",
+      "typst --version*": "allow"
     }
   }
 }

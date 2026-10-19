@@ -13,6 +13,67 @@ per-file diff commands.
 
 ## [Unreleased]
 
+### Changed
+
+- **The document toolchain is Typst, not LaTeX** (`cv/main_example.typ`,
+  `cover_letters/cover_example.typ`, `05-cv-templates.md`,
+  `06-cover-letter-templates.md`, `CLAUDE.md`, `apply.md`, `setup.md`,
+  `add-template.md`, `tests/test_typst_guidance.py`) - the fork targets a
+  machine with no TeX distribution, where `lualatex` and `xelatex` do not
+  exist and the mandatory compile-and-inspect step of `/apply` could never
+  pass. Typst is one binary with no engine choice and no build artifacts: the
+  CV and the cover letter are `cv/main_<company>_<role>.typ` and
+  `cover_letters/cover_<company>_<role>.typ`, compiled with
+  `typst compile --font-path fonts <file>.typ <file>.pdf` from the repository
+  root. The bundled Lato/Raleway faces moved from `cover_letters/OpenFonts/`
+  to `fonts/`; `cover.cls` and the LaTeX examples are gone. The stock
+  template keeps the ATS rules that matter: one column, no tables, contact
+  details as literal text, ASCII date ranges, and smart quotes off so the
+  text layer stays ASCII.
+
+- **The Danish market is out of the fork** (`.agents/skills/`, the permission
+  allowlists, `tools/security_guards.py`, `apply.md`, `scan.md`, `setup.md`,
+  `add-portal.md`, `search-queries.md`, the job-scraper skill, and the tests
+  that named those boards) - the target is remote work worldwide, so the four
+  local-market portal demos are deleted and the two country-agnostic CLIs
+  (`linkedin-search`, `freehire-search`) plus the ATS scanner are the whole
+  source list. `search-queries.md` is rewritten around remote postings and
+  geo-restrictions.
+
+### Added
+
+- **The offer list carries the posting's place** (job-scraper skill Step 4,
+  `.opencode/dashboard/server.py`, `tests/test_dashboard_offers.py`) - the
+  portal CLIs return a `location` and the scraper threw it away, so
+  "remote jobs worldwide" was a claim no screen could show or filter on.
+  `seen_jobs.json` entries now keep `location` (the posting's own place
+  string) and `remote` (whether the ad says the role is remote), and
+  `/api/offers` exposes both.
+
+- **The app can apply to an offer and read what it produced**
+  (`.opencode/dashboard/index.html`, `.opencode/dashboard/server.py`,
+  `tests/test_dashboard_offers.py`) - the Offers tab gains a text filter, a
+  channel filter, a remote-only toggle, the location column, and a
+  per-offer *aplicar* button that starts `/apply` on that posting. The
+  Tracker tab links the generated CV and cover letter, served by
+  `GET /api/document?path=...`, which only serves files inside `cv/`,
+  `cover_letters/`, and `documents/applications/`.
+
+- **`verify_pdf.py --source` checks the rendered text against the source**
+  (`tools/verify_pdf.py`, `apply.md` Step 5d) - every word in the PDF's text
+  layer must appear in the document it was compiled from. It catches text the
+  markup changed (an unescaped `#`, `$` or `@`, a line that started with `-`
+  and became a list item), which renders without an error and leaves the
+  words out of the PDF.
+
+- **`--contains` tolerates extractor spacing artifacts**
+  (`tools/verify_pdf.py`) - pypdf renders "Team" as "T eam" when a glyph gap
+  crosses its threshold, and Poppler's `-layout` mode puts a space between a
+  date and a name that were adjacent in the source. Both are extractor
+  artifacts, not document defects, and both used to make a correct document
+  fail a check it should pass. The comparison now retries with whitespace
+  removed on both sides.
+
 ### Fixed
 
 - **`robots_check` no longer reads a leading BOM or an undecodable rule as permission**

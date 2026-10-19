@@ -8,7 +8,7 @@ After an interview the notes are the only thing left of it. This turns them into
 
 ## Step 0: Collect Before Advising
 
-1. Load the archive (`job_posting.md`, the submitted `cv_draft.tex` / `cover_letter.tex`, `outcome.md`) following `/interview` Steps 0 and 1.
+1. Load the archive (`job_posting.md`, the submitted `cv_draft.typ` / `cover_letter.typ`, `outcome.md`) following `/interview` Steps 0 and 1.
 2. Ask what happened, and ask for it **verbatim where the user remembers it**. Exact wording of their own answer to a question is the highest-value input, and paraphrase loses the part that was wrong.
 3. Collect: questions asked, which stage it was, who interviewed, what the user answered, what was said about the role or the team, and any explicit feedback.
 

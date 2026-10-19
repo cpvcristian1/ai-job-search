@@ -10,7 +10,7 @@ Without a date, ask for one before producing a plan. A plan without a deadline i
 
 ## Step 0: Load the Same Context `/interview` Uses
 
-Follow `/interview` Steps 0 and 1 unchanged: match the tracker row, load the archive (`job_posting.md`, the submitted `cv_draft.tex` / `cover_letter.tex`, `outcome.md`), establish which stage this is, and read the frameworks once.
+Follow `/interview` Steps 0 and 1 unchanged: match the tracker row, load the archive (`job_posting.md`, the submitted `cv_draft.typ` / `cover_letter.typ`, `outcome.md`), establish which stage this is, and read the frameworks once.
 
 Everything prepared here must stay consistent with what the interviewer has already read. A talking point that contradicts the submitted CV is worse than no talking point.
 
