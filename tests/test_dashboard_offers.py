@@ -6,6 +6,7 @@ green matched / red missing chips. LinkedIn offers carry no skills and
 show no chips; an empty profile (no /setup yet) shows a hint instead.
 """
 import json
+import os
 import sys
 import unittest
 from pathlib import Path
@@ -101,6 +102,45 @@ class ReadOffersCase(unittest.TestCase):
         offers = server.read_offers(str(path))
         self.assertFalse(offers[0]["remote"])
         self.assertIsNone(offers[0]["location"])
+
+
+class SeenJobsPathCase(unittest.TestCase):
+    """The Offers tab is empty unless the dashboard reads the file the
+    scraper actually writes.
+
+    The job-scraper skill resolves `job_scraper/` relative to its own
+    directory, so the live state file is under
+    `.claude/skills/job-scraper/job_scraper/`. A dashboard that looks in the
+    repository root finds nothing, and the tab shows "no offers" after a
+    successful scrape.
+    """
+
+    def setUp(self):
+        import server
+        self.server = server
+
+    def test_the_skill_directory_comes_first(self):
+        first = self.server.SEEN_JOBS_CANDIDATES[0]
+        self.assertIn(
+            os.path.join(".claude", "skills", "job-scraper", "job_scraper"),
+            first,
+            "the scraper writes its state next to the skill, not at the repo root",
+        )
+
+    def test_the_first_existing_candidate_wins(self):
+        with TemporaryDirectory() as tmp:
+            a = os.path.join(tmp, "a.json")
+            b = os.path.join(tmp, "b.json")
+            open(b, "w").close()
+            self.assertEqual(
+                self.server.seen_jobs_path([a, b]), b,
+                "a candidate that does not exist must be skipped",
+            )
+
+    def test_none_when_no_candidate_exists(self):
+        with TemporaryDirectory() as tmp:
+            missing = os.path.join(tmp, "nope.json")
+            self.assertIsNone(self.server.seen_jobs_path([missing]))
 
 
 class ResolveDocumentCase(unittest.TestCase):

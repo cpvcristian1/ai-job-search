@@ -522,9 +522,27 @@ def read_tracker():
     return rows
 
 
+# Where the scraper writes its state. The job-scraper skill resolves
+# `job_scraper/` relative to its own directory, so the live file is under
+# .claude/skills/job-scraper/job_scraper/; the repository-root copy is the
+# older location and is still read when it is the only one there.
+SEEN_JOBS_CANDIDATES = (
+    os.path.join(ROOT, ".claude", "skills", "job-scraper", "job_scraper", "seen_jobs.json"),
+    os.path.join(ROOT, "job_scraper", "seen_jobs.json"),
+)
+
+
+def seen_jobs_path(candidates=None):
+    """The state file the scraper actually wrote, or None."""
+    for candidate in candidates or SEEN_JOBS_CANDIDATES:
+        if os.path.exists(candidate):
+            return candidate
+    return None
+
+
 def read_offers(path=None):
-    path = path or os.path.join(ROOT, "job_scraper", "seen_jobs.json")
-    if not os.path.exists(path):
+    path = path or seen_jobs_path()
+    if not path or not os.path.exists(path):
         return None
     try:
         with open(path, encoding="utf-8") as f:
