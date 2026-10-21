@@ -51,6 +51,11 @@
   .filters input[type=text] { width:auto; flex:1 1 180px; margin:0; }
   .filters select { width:auto; margin:0; }
   .filters label { display:flex; align-items:center; gap:6px; font-size:13px; color:var(--mut); }
+  .grid2 { display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:8px; margin-top:8px; }
+  .grid2 input { margin:0; }
+  .langrow { display:flex; gap:8px; margin-bottom:8px; }
+  .langrow input { margin:0; }
+  .langrow select { margin:0; width:130px; }
   .scroll { overflow-x:auto; }
   .doclink { font-size:12px; margin-right:6px; }
   @media (max-width:900px) {
@@ -68,8 +73,10 @@
 </header>
 <nav>
   <button class="ghost" onclick="show('jobs')">Trabajos</button>
-  <button class="ghost" onclick="show('tracker')">Tracker</button>
   <button class="ghost" onclick="show('offers')">Ofertas</button>
+  <button class="ghost" onclick="show('tracker')">Tracker</button>
+  <button class="ghost" onclick="show('profile')">Perfil</button>
+  <button class="ghost" onclick="show('portals')">Fuentes</button>
   <button class="ghost" onclick="show('report')">Informe</button>
 </nav>
 <main>
@@ -157,6 +164,55 @@
       </div>
     </section>
     <section id="s-report"><div class="card"><h2>Informe</h2><div id="report">…</div></div></section>
+    <section id="s-profile">
+      <div class="card">
+        <h2>Perfil</h2>
+        <small class="mut" id="profilegate">…</small>
+        <div class="grid2">
+          <input id="pfname" type="text" placeholder="Nombre completo">
+          <input id="pfemail" type="text" placeholder="Email">
+          <input id="pfcity" type="text" placeholder="Ciudad">
+          <input id="pfcountry" type="text" placeholder="País">
+          <input id="pfphone" type="text" placeholder="Teléfono">
+          <input id="pflinkedin" type="text" placeholder="LinkedIn URL">
+          <input id="pfgithub" type="text" placeholder="GitHub URL">
+          <input id="pfstatus" type="text" placeholder="Estado (p. ej. empleado, disponible)">
+          <input id="pfcvlang" type="text" placeholder="Idioma del CV (p. ej. English)">
+          <input id="pfconstraints" type="text" placeholder="Restricciones (p. ej. remoto desde España)">
+          <input id="pfheadline" type="text" placeholder="Titular de LinkedIn">
+        </div>
+        <small class="mut" style="display:block;margin:10px 0 4px">Idiomas (con nivel) — la tabla que decide qué ofertas se descartan</small>
+        <div id="pflangs"></div>
+        <button class="ghost" onclick="addProfileLang()">+ Añadir idioma</button>
+        <small class="mut" style="display:block;margin:10px 0 4px">Competencias</small>
+        <div class="grid2">
+          <input id="pfsk1" type="text" placeholder="Primarias (p. ej. Python, C)">
+          <input id="pfsk2" type="text" placeholder="Secundarias">
+          <input id="pfsk3" type="text" placeholder="Dominio (p. ej. radar, defensa)">
+          <input id="pfsk4" type="text" placeholder="Herramientas (p. ej. DOORS, MATLAB)">
+        </div>
+        <small class="mut" style="display:block;margin:10px 0 4px">Un elemento por línea</small>
+        <input id="pfexcites" type="text" placeholder="Qué te engancha (objetivo, tipo de trabajo ideal)">
+        <input id="pfsectors" type="text" placeholder="Sectores objetivo">
+        <input id="pfdeal" type="text" placeholder="Deal-breakers (no idiomas: van aparte)">
+        <div style="margin-top:10px">
+          <button onclick="saveProfile()">💾 Guardar perfil</button>
+          <small class="mut" id="profilemsg" style="display:block;margin-top:6px"></small>
+        </div>
+      </div>
+    </section>
+    <section id="s-portals">
+      <div class="card">
+        <h2>Fuentes de ofertas</h2>
+        <small class="mut">Catálogo de portales. Activa o desactiva cada uno y prueba qué devuelve sin lanzar una búsqueda completa.</small>
+        <div id="portals" class="scroll">…</div>
+        <div class="filters" style="margin-top:10px">
+          <input id="pvquery" type="text" placeholder="Prueba: p. ej. radar engineer" value="radar engineer">
+          <button class="ghost" onclick="previewPortals()">👁 Probar fuentes</button>
+        </div>
+        <div id="portalpreview" class="scroll">…</div>
+      </div>
+    </section>
   </div>
   <div class="card">
     <h2 id="chatTitle">Conversación</h2>
@@ -191,6 +247,142 @@ function show(name) {
   if (name === 'tracker') loadTracker();
   if (name === 'offers') loadOffers();
   if (name === 'report') loadReport();
+  if (name === 'profile') loadProfile();
+  if (name === 'portals') loadPortals();
+}
+
+// ------------------------------------------------------------------ perfil
+
+const LEVELS = ['Nativo','A1','A2','B1','B2','C1','C2','Profesional','Fluido'];
+function addProfileLang(language, level, notes) {
+  const box = document.getElementById('pflangs');
+  const row = document.createElement('div');
+  row.className = 'langrow';
+  const lang = document.createElement('input');
+  lang.type = 'text'; lang.className = 'plang'; lang.placeholder = 'Idioma'; lang.value = language || '';
+  const lvl = document.createElement('select'); lvl.className = 'plevel';
+  LEVELS.forEach(l => { const o = document.createElement('option'); o.value = l; o.textContent = l; lvl.appendChild(o); });
+  lvl.value = level || 'B2';
+  const note = document.createElement('input');
+  note.type = 'text'; note.className = 'pnote'; note.placeholder = 'Notas'; note.value = notes || '';
+  const del = document.createElement('button');
+  del.className = 'ghost'; del.textContent = '✕'; del.style.width = 'auto';
+  del.onclick = () => row.remove();
+  row.appendChild(lang); row.appendChild(lvl); row.appendChild(note); row.appendChild(del);
+  box.appendChild(row);
+}
+async function loadProfile() {
+  try {
+    const r = await api('/api/profile');
+    const p = r.profile || {};
+    const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v || ''; };
+    set('pfname', p.name); set('pfemail', p.email); set('pfcity', p.city);
+    set('pfcountry', p.country); set('pfphone', p.phone); set('pflinkedin', p.linkedin);
+    set('pfgithub', p.github); set('pfstatus', p.status); set('pfcvlang', p.cv_language);
+    set('pfconstraints', p.constraints); set('pfheadline', p.linkedin_headline);
+    set('pfsk1', p.skills && p.skills.primary); set('pfsk2', p.skills && p.skills.secondary);
+    set('pfsk3', p.skills && p.skills.domain); set('pfsk4', p.skills && p.skills.software);
+    set('pfexcites', (p.excites || []).join('\n')); set('pfsectors', (p.sectors || []).join('\n')); set('pfdeal', (p.deal_breakers || []).join('\n'));
+    const box = document.getElementById('pflangs');
+    box.innerHTML = '';
+    (p.languages || []).forEach(l => addProfileLang(l.language, l.level, l.notes));
+    renderGate(r.gate);
+  } catch(e) {
+    document.getElementById('profilegate').textContent = 'error: ' + e.message;
+  }
+}
+function renderGate(gate) {
+  const el = document.getElementById('profilegate');
+  if (!gate) { el.textContent = ''; return; }
+  el.innerHTML = gate.ok
+    ? '<span class="badge high">perfil listo</span> el framework ya puede evaluar ofertas.'
+    : '<span class="badge low">perfil incompleto</span> falta: ' + esc((gate.missing || []).join(', '));
+}
+async function saveProfile() {
+  const msg = document.getElementById('profilemsg');
+  const lines = id => (document.getElementById(id).value || '').split('\n').map(s => s.trim()).filter(Boolean);
+  const payload = {
+    name: document.getElementById('pfname').value.trim(),
+    email: document.getElementById('pfemail').value.trim(),
+    city: document.getElementById('pfcity').value.trim(),
+    country: document.getElementById('pfcountry').value.trim(),
+    phone: document.getElementById('pfphone').value.trim(),
+    linkedin: document.getElementById('pflinkedin').value.trim(),
+    github: document.getElementById('pfgithub').value.trim(),
+    status: document.getElementById('pfstatus').value.trim(),
+    cv_language: document.getElementById('pfcvlang').value.trim(),
+    constraints: document.getElementById('pfconstraints').value.trim(),
+    linkedin_headline: document.getElementById('pfheadline').value.trim(),
+    skills: {
+      primary: document.getElementById('pfsk1').value.trim(),
+      secondary: document.getElementById('pfsk2').value.trim(),
+      domain: document.getElementById('pfsk3').value.trim(),
+      software: document.getElementById('pfsk4').value.trim()
+    },
+    languages: [...document.querySelectorAll('#pflangs .langrow')].map(r => ({
+      language: r.querySelector('.plang').value.trim(),
+      level: r.querySelector('.plevel').value,
+      notes: r.querySelector('.pnote').value.trim()
+    })).filter(l => l.language),
+    excites: lines('pfexcites'),
+    sectors: lines('pfsectors'),
+    deal_breakers: lines('pfdeal')
+  };
+  msg.textContent = 'Guardando…';
+  try {
+    const r = await api('/api/profile', {method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify(payload)});
+    renderGate(r.gate);
+    msg.textContent = 'Guardado en ' + (r.written || []).join(' y ') + '.';
+  } catch(e) {
+    msg.textContent = 'error: ' + e.message;
+  }
+}
+
+// ------------------------------------------------------------------ fuentes
+
+async function loadPortals() {
+  const box = document.getElementById('portals');
+  try {
+    const r = await api('/api/portals');
+    const portals = r.portals || [];
+    if (!portals.length) { box.innerHTML = '<small class="mut">Sin fuentes en el catálogo.</small>'; return; }
+    box.innerHTML = '<table><tr><th>Fuente</th><th>Tipo</th><th>Dirección</th><th>Activa</th></tr>' +
+      portals.map(p => `<tr>
+        <td>${esc(p.name)}</td>
+        <td><small class="mut">${esc(p.type)}</small></td>
+        <td><small class="mut">${esc(p.url)}</small></td>
+        <td><input type="checkbox" ${p.enabled ? 'checked' : ''} onchange="togglePortal('${esc(p.id)}', this.checked)"></td>
+      </tr>`).join('') + '</table>';
+  } catch(e) { box.textContent = 'error: ' + e.message; }
+}
+async function togglePortal(id, enabled) {
+  try {
+    await api('/api/portals', {method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({id, enabled})});
+  } catch(e) { alert('No se pudo cambiar la fuente: ' + e.message); loadPortals(); }
+}
+async function previewPortals() {
+  const box = document.getElementById('portalpreview');
+  box.innerHTML = '<small class="mut">consultando…</small>';
+  try {
+    const r = await api('/api/portals/preview', {method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({query: document.getElementById('pvquery').value.trim(), limit: 5})});
+    const offers = r.offers || [];
+    const errs = r.errors || [];
+    let html = '';
+    if (errs.length) html += '<small class="mut">fallos: ' + esc(errs.join(' · ')) + '</small>';
+    if (!offers.length) { box.innerHTML = html + '<small class="mut">Ninguna oferta con esa consulta.</small>'; return; }
+    box.innerHTML = html + '<table><tr><th>Fuente</th><th>Puesto</th><th>Empresa</th><th>Ubicación</th><th>Remoto</th><th>Fecha</th></tr>' +
+      offers.map(o => `<tr><td><small class="mut">${esc(o.source)}</small></td>
+        <td>${esc(o.title)}</td><td>${esc(o.company || '')}</td>
+        <td>${esc(o.location || '')}</td>
+        <td>${o.remote === true ? 'sí' : (o.remote === false ? 'no' : '?')}</td>
+        <td><small class="mut">${esc(o.posted_date || '')}</small></td></tr>`).join('') + '</table>';
+  } catch(e) { box.textContent = 'error: ' + e.message; }
 }
 const CV_LEVELS = ['Nativo','A1','A2','B1','B2','C1','C2','Profesional'];
 function addLangRow() {

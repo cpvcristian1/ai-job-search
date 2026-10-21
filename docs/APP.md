@@ -19,7 +19,32 @@ authentication - do not expose it.
 |---|---|
 | **Ofertas** | Every posting in `seen_jobs.json`, with the place and whether the ad says remote. Text filter, channel filter, remote-only toggle, and a per-offer **aplicar** button that starts `/apply` on that posting. |
 | **Tracker** | The CSV of applications, one row per application, with links to the generated CV and cover letter. |
+| **Perfil** | The candidate's data, editable in the app: identity, languages (with level - the table that decides which postings are discarded), skills, what excites you, target sectors, deal-breakers. Saving writes the blocks into `CLAUDE.md` and `01-candidate-profile.md`, and the panel shows whether the workflow's gate is open (no `[YOUR_...]` placeholders left in the identity block). |
+| **Fuentes** | The portal catalogue (`portals.json`): every source the app can read, with a switch to turn it on or off, and a **probar** button that queries the enabled sources live and shows what each one returns - without paying for a full scrape. |
+| **Informe** | The generated report (`reports/application-dashboard.html`). |
 | **Chat** | A progress panel: the command runs, and the agent's output streams here. The chat is not the product - it is where a run is watched. |
+
+## The portal catalogue
+
+`portals.json` is the list of sources: how to read each one, and how its own
+field names map onto the shared offer shape (`title`, `company`, `url`,
+`location`, `posted_date`, `skills`). `tools/portal_fetch.py` reads it and
+normalises the results, so a board that calls its field `position` and one
+that calls it `title` end up as the same offer.
+
+```bash
+python tools/portal_fetch.py -q "radar engineer" --limit 5
+```
+
+A source that fails is reported and skipped - one dead board does not stop
+the others. The catalogue covers the two CLI portals (`linkedin-search`,
+`freehire-search`), the public APIs (RemoteOK, Remotive, Jobicy, Himalayas,
+Arbeitnow), one RSS feed (We Work Remotely) and the ATS boards
+(`tools/ats_scan.py`, which owns its own board list in `ats_portals.json`).
+
+Boards that publish a full feed take no query, so the query is applied to
+their results here: without it, a search for "radar" returns a feed of sales
+roles.
 
 ## Where the data comes from
 

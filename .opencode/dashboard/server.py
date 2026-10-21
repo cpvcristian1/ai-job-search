@@ -28,6 +28,8 @@ TOOLS_DIR = os.path.join(ROOT, "tools")
 sys.path.insert(0, TOOLS_DIR)
 
 from upload_cv import save_cv, validate_cv_upload
+import portal_fetch
+import profile_writer
 from profile_skills import load_profile_skills
 import saved_searches
 import telegram_notify
@@ -540,6 +542,36 @@ def seen_jobs_path(candidates=None):
     return None
 
 
+def portal_list(root=None):
+    """The portal catalogue, ready for the panel."""
+    try:
+        portals = portal_fetch.load_registry()
+    except portal_fetch.PortalError as exc:
+        return {"error": str(exc), "portals": []}
+    summary = []
+    for portal in portals:
+        summary.append({
+            "id": portal.get("id"),
+            "name": portal.get("name") or portal.get("id"),
+            "type": portal.get("type"),
+            "enabled": bool(portal.get("enabled", True)),
+            "url": portal.get("url") or portal.get("boards_file") or "",
+            "remote": portal.get("remote"),
+        })
+    return {"portals": summary}
+
+
+def portal_set_enabled(portal_id, enabled, root=None):
+    """Turn a source on or off and write the catalogue back."""
+    portals = portal_fetch.load_registry()
+    for portal in portals:
+        if portal.get("id") == portal_id:
+            portal["enabled"] = bool(enabled)
+            portal_fetch.save_registry(portals)
+            return {"id": portal_id, "enabled": bool(enabled)}
+    raise ValueError(f"portal desconocido: {portal_id}")
+
+
 def read_offers(path=None):
     path = path or seen_jobs_path()
     if not path or not os.path.exists(path):
@@ -691,6 +723,14 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"empty": offers is None, "offers": offers or []})
         elif path == "/api/profile-skills":
             self._json({"skills": load_profile_skills(ROOT)})
+        elif path == "/api/profile":
+            try:
+                profile = profile_writer.read_profile()
+            except OSError:
+                profile = {}
+            self._json({"profile": profile, "gate": profile_writer.gate_status(profile)})
+        elif path == "/api/portals":
+            self._json(portal_list(ROOT))
         elif path == "/api/saved-searches":
             self._json(saved_list(ROOT))
         elif path == "/api/telegram/status":
@@ -768,6 +808,32 @@ class Handler(BaseHTTPRequestHandler):
                 data.pop("model", None)
             write_settings(data)
             self._json(data)
+        elif path == "/api/profile":
+            body = self._body()
+            try:
+                self._json(profile_writer.write_profile(body))
+            except (KeyError, ValueError) as exc:
+                return self._json({"error": str(exc)}, 400)
+            except OSError as exc:
+                return self._json({"error": str(exc)}, 500)
+        elif path == "/api/portals":
+            body = self._body()
+            portal_id = (body.get("id") or "").strip()
+            if not portal_id:
+                return self._json({"error": "id required"}, 400)
+            try:
+                self._json(portal_set_enabled(portal_id, bool(body.get("enabled"))))
+            except ValueError as exc:
+                return self._json({"error": str(exc)}, 400)
+        elif path == "/api/portals/preview":
+            body = self._body()
+            query = (body.get("query") or "").strip()
+            limit = int(body.get("limit") or 5)
+            try:
+                offers, errors = portal_fetch.fetch_all(query=query, limit=limit)
+            except Exception as exc:  # a portal must not take the panel down
+                return self._json({"error": str(exc), "offers": [], "errors": []}, 500)
+            self._json({"offers": offers, "errors": errors})
         elif path == "/api/auth/login":
             try:
                 open_provider_login()

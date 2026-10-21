@@ -1,0 +1,163 @@
+{
+  "version": 1,
+  "note": "Catalogue of job sources for the app. `enabled` is what the app writes; `fields` maps each source's own field names onto the shared offer schema (title, company, url, location, posted_date, skills). `remote` is 'always', 'never', or 'field' (read `remote_field`).",
+  "portals": [
+    {
+      "id": "freehire",
+      "name": "freehire.me",
+      "type": "cli",
+      "command": "bun run .agents/skills/freehire-search/cli/src/cli.ts search -q {query} --limit {limit} --format json",
+      "list_key": "results",
+      "fields": {
+        "title": "title",
+        "company": "company",
+        "url": "url",
+        "location": "location",
+        "posted_date": "date",
+        "skills": "skills"
+      },
+      "remote": "field",
+      "remote_field": "work_mode",
+      "remote_value": "remote",
+      "enabled": true
+    },
+    {
+      "id": "linkedin",
+      "name": "LinkedIn",
+      "type": "cli",
+      "command": "bun run .agents/skills/linkedin-search/cli/src/cli.ts search --query {query} --location {location} --limit {limit} --format json",
+      "location": "Remote",
+      "list_key": "results",
+      "fields": {
+        "title": "title",
+        "company": "company",
+        "url": "url",
+        "location": "location",
+        "posted_date": "postedDate",
+        "skills": "skills"
+      },
+      "remote": "field",
+      "remote_field": "workMode",
+      "remote_value": "remote",
+      "enabled": true
+    },
+    {
+      "id": "remoteok",
+      "name": "RemoteOK",
+      "type": "api",
+      "url": "https://remoteok.com/api",
+      "skip": 2,
+      "fields": {
+        "title": "position",
+        "company": "company",
+        "url": "url",
+        "location": "location",
+        "posted_date": "date",
+        "skills": "tags"
+      },
+      "remote": "always",
+      "enabled": true
+    },
+    {
+      "id": "remotive",
+      "name": "Remotive",
+      "type": "api",
+      "url": "https://remotive.com/api/remote-jobs?limit={limit}",
+      "list_key": "jobs",
+      "fields": {
+        "title": "title",
+        "company": "company_name",
+        "url": "url",
+        "location": "candidate_required_location",
+        "posted_date": "publication_date",
+        "skills": "tags"
+      },
+      "remote": "always",
+      "enabled": true
+    },
+    {
+      "id": "jobicy",
+      "name": "Jobicy",
+      "type": "api",
+      "url": "https://jobicy.com/api/v2/remote-jobs?count={limit}",
+      "list_key": "jobs",
+      "fields": {
+        "title": "jobTitle",
+        "company": "companyName",
+        "url": "url",
+        "location": "jobGeo",
+        "posted_date": "pubDate",
+        "skills": "jobIndustry"
+      },
+      "remote": "always",
+      "enabled": true
+    },
+    {
+      "id": "himalayas",
+      "name": "Himalayas",
+      "type": "api",
+      "url": "https://himalayas.app/jobs/api?limit={limit}",
+      "list_key": "jobs",
+      "fields": {
+        "title": "title",
+        "company": "companyName",
+        "url": "applicationLink",
+        "location": "locationRestrictions",
+        "posted_date": "pubDate",
+        "skills": "categories"
+      },
+      "remote": "always",
+      "enabled": true
+    },
+    {
+      "id": "arbeitnow",
+      "name": "Arbeitnow",
+      "type": "api",
+      "url": "https://www.arbeitnow.com/api/job-board-api",
+      "list_key": "data",
+      "fields": {
+        "title": "title",
+        "company": "company_name",
+        "url": "url",
+        "location": "location",
+        "posted_date": "created_at",
+        "skills": "tags"
+      },
+      "remote": "field",
+      "remote_field": "remote",
+      "enabled": false
+    },
+    {
+      "id": "weworkremotely",
+      "name": "We Work Remotely",
+      "type": "rss",
+      "url": "https://weworkremotely.com/remote-jobs.rss",
+      "fields": {
+        "title": "title",
+        "url": "link",
+        "posted_date": "pubDate",
+        "location": "location"
+      },
+      "remote": "always",
+      "enabled": false
+    },
+    {
+      "id": "greenhouse",
+      "name": "Greenhouse (ATS)",
+      "type": "ats",
+      "boards_file": "ats_portals.json",
+      "command": "python tools/ats_scan.py --config {boards_file} --out {out_file}",
+      "list_key": "jobs",
+      "fields": {
+        "title": "title",
+        "company": "company",
+        "url": "url",
+        "location": "location",
+        "posted_date": "date"
+      },
+      "remote": "location_contains",
+      "remote_value": "remote",
+      "enabled": true
+    }
+  ]
+}
