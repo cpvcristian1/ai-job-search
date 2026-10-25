@@ -178,10 +178,15 @@ def _location_text(value):
 
 def _remote_suffix(location, is_remote):
     """Append " (remote)" so portal_fetch's location_contains picks it up
-    without a new output key."""
+    without a new output key. Never duplicate it when location already says
+    "Remote" (e.g. "Remote - US")."""
     if not is_remote:
         return location
-    return "%s (remote)" % location if location else "(remote)"
+    if location and "remote" not in str(location).lower():
+        return "%s (remote)" % location
+    if not location:
+        return "(remote)"
+    return location
 
 
 def scan_ashby(board):
@@ -240,9 +245,12 @@ def scan_lever(board):
         created = job.get("createdAt")
         date = None
         # createdAt is epoch MILLISECONDS: divide by 1000 or the date is wrong.
-        if isinstance(created, (int, float)):
-            date = datetime.fromtimestamp(created / 1000.0, tz=timezone.utc).strftime("%Y-%m-%d")
-        categories = job.get("categories") or {}
+        if isinstance(created, (int, float)) and not isinstance(created, bool):
+            try:
+                date = datetime.fromtimestamp(created / 1000.0, tz=timezone.utc).strftime("%Y-%m-%d")
+            except (OverflowError, OSError, ValueError):
+                date = None
+        categories = job.get("categories") if isinstance(job.get("categories"), dict) else {}
         out.append({
             "title": title,
             "company": board["company"],

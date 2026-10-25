@@ -461,7 +461,11 @@ def main(argv=None):
             print(f"uso: portal_fetch.py [-q consulta] [--limit N] [--all] [--portal id]")
             return 2
     if portal_id:
-        portals = [get_portal(portal_id)]
+        try:
+            portals = [get_portal(portal_id)]
+        except PortalError as exc:
+            print(f"aviso: {exc}", file=sys.stderr)
+            return 1
         only_enabled = False
     else:
         portals = load_registry()

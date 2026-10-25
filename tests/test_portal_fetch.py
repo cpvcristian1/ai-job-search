@@ -13,6 +13,7 @@ import contextlib
 import io
 import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -293,6 +294,41 @@ class PortalFlagCase(unittest.TestCase):
         self.assertEqual([p.get("id") for p in portals], [target_id])
         # fetch_all must not receive the full catalogue.
         self.assertNotIn("remoteok", [p.get("id") for p in portals])
+
+    def test_portal_flag_runs_real_fetch_all(self):
+        portals = [
+            {"id": "selected", "type": "api", "url": "https://selected",
+             "remote": "always", "fields": {"title": "title", "url": "url"}},
+            {"id": "other", "type": "api", "url": "https://other",
+             "remote": "always", "fields": {"title": "title", "url": "url"}},
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "portals.json"
+            path.write_text(json.dumps({"portals": portals}), encoding="utf-8")
+            selected = pf.get_portal("selected", path=path)
+
+            called = []
+
+            def opener(url):
+                called.append(url)
+                if "selected" in url:
+                    return json.dumps([{"title": "SelectedOffer", "url": "u"}]).encode()
+                if "other" in url:
+                    return json.dumps([{"title": "OtherOffer", "url": "u2"}]).encode()
+                raise OSError("unexpected url")
+
+            offers, errors = pf.fetch_all(portals=[selected], opener=opener)
+
+        self.assertEqual([o["title"] for o in offers], ["SelectedOffer"])
+        self.assertNotIn("OtherOffer", [o["title"] for o in offers])
+        self.assertTrue(called)
+        self.assertTrue(all("selected" in u for u in called))
+        self.assertFalse(any("other" in u for u in called))
+
+    def test_unknown_portal_returns_one(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            rc = pf.main(["--portal", "no-such-portal"])
+        self.assertEqual(rc, 1)
 
 
 if __name__ == "__main__":

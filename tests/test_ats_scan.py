@@ -334,8 +334,12 @@ class TestAshbyParse(unittest.TestCase):
 
     def test_remote_marked_in_location(self):
         jobs, _ = ats.scan_ashby(self.board)
-        self.assertEqual(jobs[0]["location"], "Remote (remote)")
+        self.assertEqual(jobs[0]["location"], "Remote")
         self.assertEqual(jobs[1]["location"], "Berlin")
+
+    def test_remote_suffix_not_duplicated(self):
+        self.assertEqual(ats._remote_suffix("Remote - US", True), "Remote - US")
+        self.assertEqual(ats._remote_suffix("Remote", True), "Remote")
 
     def test_published_at_parsed(self):
         jobs, _ = ats.scan_ashby(self.board)
