@@ -5,6 +5,18 @@
       "token": "example",
       "provider": "greenhouse",
       "note": "Replace with a real Greenhouse board token. Find it in the embed URL: https://boards.greenhouse.io/embed/job_board?for=<token>"
+    },
+    {
+      "company": "Linear",
+      "token": "linear",
+      "provider": "ashby",
+      "note": "Ashby org slug. It is the path segment of the board URL: https://jobs.ashbyhq.com/<org> (linear is a live public board)"
+    },
+    {
+      "company": "Lever Demo",
+      "token": "leverdemo",
+      "provider": "lever",
+      "note": "Lever org token. It is the path segment of the board URL: https://jobs.lever.co/<token> (leverdemo is Lever's public demo board)"
     }
   ]
 }

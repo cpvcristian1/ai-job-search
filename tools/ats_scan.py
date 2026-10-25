@@ -5,16 +5,13 @@ The Danish portal CLIs cover the local market. This covers the other half of
 the user's target: companies that hire internationally and publish on an ATS
 with a public feed.
 
-**Greenhouse** is implemented. Its board API is public and stable:
-`https://boards-api.greenhouse.io/v1/boards/{token}/jobs?content=true`.
-
-**Lever is not implemented, and the reason is a finding, not an omission.** The
-public postings endpoint (`api.lever.co/v0/postings/{company}?mode=json`) was
-probed against six companies during planning and returned 404 for every one.
-Writing a parser for an endpoint that no longer serves data would produce a
-scanner that silently returns nothing - the exact failure mode the job-scraper
-skill's health check exists to catch. If Lever's API comes back, this file is
-where it goes.
+**Greenhouse**, **Ashby** and **Lever** are implemented. All three have public
+posting feeds that need no key:
+  Greenhouse: `https://boards-api.greenhouse.io/v1/boards/{token}/jobs?content=true`
+  Ashby:      `https://api.ashbyhq.com/posting-api/job-board/{org}` (object
+              with a `jobs` list; postings with `isListed: false` are skipped)
+  Lever:      `https://api.lever.co/v0/postings/{token}?mode=json` (the root
+              is an array; `createdAt` is epoch milliseconds)
 
 **Workday is not implemented.** It needs a per-tenant site path and usually a
 POST, and no company in the current config uses it. Add it when a real company
@@ -24,6 +21,10 @@ Output schema matches the portal CLIs exactly (`title`, `company`, `url`,
 `date`, `location`), so `/rank` and the dashboard consume it unchanged. The
 `date` field is the posting's own publication date when the ATS provides one,
 `null` when it does not - never inferred from a fetch timestamp.
+
+Remote postings carry the signal inside `location` itself: the provider's
+remote flag appends " (remote)" to the location string, so portal_fetch's
+`location_contains` sees it and no output key is added.
 
 Rate limiting is per host and polite: these are public APIs of third parties,
 and a scanner that hammers them gets blocked for everyone.
@@ -49,12 +50,14 @@ import sys
 import time
 import urllib.error
 import urllib.request
-from datetime import datetime
+from datetime import datetime, timezone
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_CONFIG = os.path.join(ROOT, "ats_portals.json")
 
 GREENHOUSE_API = "https://boards-api.greenhouse.io/v1/boards/{token}/jobs?content=true"
+ASHBY_API = "https://api.ashbyhq.com/posting-api/job-board/{token}"
+LEVER_API = "https://api.lever.co/v0/postings/{token}?mode=json"
 
 # One request per board per run is the whole design: a board returns every open
 # posting in one call. The sleep exists so a config with many boards does not
@@ -165,8 +168,99 @@ def scan_greenhouse(board):
     return out, None
 
 
+def _location_text(value):
+    """Normalize a location to text or None. Ashby sends a string, Lever nests
+    it under `categories`, Greenhouse under `location.name`."""
+    if isinstance(value, dict):
+        value = value.get("name")
+    return (str(value).strip() if value else "") or None
+
+
+def _remote_suffix(location, is_remote):
+    """Append " (remote)" so portal_fetch's location_contains picks it up
+    without a new output key."""
+    if not is_remote:
+        return location
+    return "%s (remote)" % location if location else "(remote)"
+
+
+def scan_ashby(board):
+    """Fetch one Ashby board (public posting API, no key)."""
+    _validate_greenhouse_token(board["token"])
+    data, error = fetch_json(ASHBY_API.format(token=board["token"]))
+    if error:
+        if error == "HTTP 404":
+            return [], "HTTP 404 - board token %r is wrong or the board is private" % board["token"]
+        return [], error
+    jobs = data.get("jobs") if isinstance(data, dict) else None
+    if not isinstance(jobs, list):
+        return [], "unexpected response shape"
+
+    out = []
+    for job in jobs:
+        if not isinstance(job, dict):
+            continue
+        if job.get("isListed") is False:
+            continue
+        title = (job.get("title") or "").strip()
+        if not title:
+            continue
+        out.append({
+            "title": title,
+            "company": board["company"],
+            "url": job.get("jobUrl") or "",
+            "date": _iso_date(job.get("publishedAt")),
+            "location": _remote_suffix(_location_text(job.get("location")),
+                                       job.get("isRemote") is True),
+            "source": "ashby",
+            "requisition_id": job.get("id"),
+            "note": board.get("note") or "",
+        })
+    return out, None
+
+
+def scan_lever(board):
+    """Fetch one Lever board (public postings feed, no key)."""
+    _validate_greenhouse_token(board["token"])
+    data, error = fetch_json(LEVER_API.format(token=board["token"]))
+    if error:
+        if error == "HTTP 404":
+            return [], "HTTP 404 - board token %r is wrong or the board is private" % board["token"]
+        return [], error
+    if not isinstance(data, list):
+        return [], "unexpected response shape"
+
+    out = []
+    for job in data:
+        if not isinstance(job, dict):
+            continue
+        title = (job.get("text") or "").strip()
+        if not title:
+            continue
+        created = job.get("createdAt")
+        date = None
+        # createdAt is epoch MILLISECONDS: divide by 1000 or the date is wrong.
+        if isinstance(created, (int, float)):
+            date = datetime.fromtimestamp(created / 1000.0, tz=timezone.utc).strftime("%Y-%m-%d")
+        categories = job.get("categories") or {}
+        out.append({
+            "title": title,
+            "company": board["company"],
+            "url": job.get("hostedUrl") or "",
+            "date": date,
+            "location": _remote_suffix(_location_text(categories.get("location")),
+                                       (job.get("workplaceType") or "").lower() == "remote"),
+            "source": "lever",
+            "requisition_id": job.get("id"),
+            "note": board.get("note") or "",
+        })
+    return out, None
+
+
 PROVIDERS = {
     "greenhouse": scan_greenhouse,
+    "ashby": scan_ashby,
+    "lever": scan_lever,
 }
 
 

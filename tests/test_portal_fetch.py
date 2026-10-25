@@ -9,10 +9,13 @@ handled - a board that puts legal notices in front of its job array
 No network: the fetcher takes an `opener`/`runner` so the whole path runs
 on fixtures.
 """
+import contextlib
+import io
 import json
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "tools"))
@@ -198,6 +201,60 @@ class FetchCase(unittest.TestCase):
         self.assertIn("7", seen["argv"])
         self.assertEqual(offers[0]["title"], "AI Engineer")
 
+    def test_workingnomads_root_array_and_offset_date(self):
+        portal = {"id": "workingnomads", "type": "api", "url": "https://www.workingnomads.com/api/exposed_jobs/",
+                  "remote": "always",
+                  "fields": {"title": "title", "company": "company_name", "url": "url",
+                             "location": "location", "posted_date": "pub_date", "skills": "tags"}}
+        body = json.dumps([
+            {"title": "Backend Engineer", "company_name": "Acme", "url": "https://wn/1",
+             "location": "Remote", "pub_date": "2026-10-20T08:00:05-04:00", "tags": ["python", "go"]},
+        ]).encode()
+        offers = pf.fetch_portal(portal, opener=lambda url: body)
+        self.assertEqual(len(offers), 1)
+        self.assertEqual(offers[0]["title"], "Backend Engineer")
+        self.assertEqual(offers[0]["company"], "Acme")
+        self.assertEqual(offers[0]["posted_date"], "2026-10-20")
+        self.assertTrue(offers[0]["remote"])
+
+    def test_landingjobs_remote_boolean_and_no_location(self):
+        portal = {"id": "landingjobs", "type": "api", "url": "https://landing.jobs/api/v1/jobs?page=1",
+                  "remote": "field", "remote_field": "remote",
+                  "fields": {"title": "title", "url": "url", "posted_date": "published_at",
+                             "skills": "tags"}}
+        body = json.dumps([
+            {"title": "Remote Engineer", "url": "https://lj/1", "remote": True,
+             "published_at": "2026-10-20T08:00:05+00:00", "tags": ["python"],
+             "locations": [{"city": "Lisbon", "country_code": "PT"}]},
+            {"title": "Onsite Engineer", "url": "https://lj/2", "remote": False,
+             "published_at": "2026-10-19T08:00:05+00:00", "tags": [],
+             "locations": [{"city": "Berlin", "country_code": "DE"}]},
+        ]).encode()
+        offers = pf.fetch_portal(portal, opener=lambda url: body)
+        self.assertEqual(len(offers), 2)
+        self.assertTrue(offers[0]["remote"])
+        self.assertFalse(offers[1]["remote"])
+        self.assertIsNone(offers[0]["location"])
+        self.assertIsNone(offers[1]["location"])
+
+    def test_hnrss_remote_in_title_and_date(self):
+        portal = {"id": "hnrss", "type": "rss", "url": "https://hnrss.org/jobs",
+                  "remote": "field", "remote_field": "title", "remote_value": "remote",
+                  "fields": {"title": "title", "url": "link", "posted_date": "pubDate"}}
+        body = b"""<?xml version="1.0"?><rss version="2.0"><channel>
+        <item><title>Senior Go Engineer (Remote)</title>
+        <link>https://example.com/job/1</link>
+        <pubDate>Tue, 20 Oct 2026 08:00:00 +0000</pubDate></item>
+        <item><title>Backend Engineer</title>
+        <link>https://example.com/job/2</link>
+        <pubDate>Mon, 19 Oct 2026 08:00:00 +0000</pubDate></item>
+        </channel></rss>"""
+        offers = pf.fetch_portal(portal, opener=lambda url: body)
+        self.assertEqual(len(offers), 2)
+        self.assertTrue(offers[0]["remote"])
+        self.assertEqual(offers[0]["posted_date"], "2026-10-20")
+        self.assertFalse(offers[1]["remote"])
+
     def test_a_dead_portal_does_not_stop_the_others(self):
         portals = [
             {"id": "dead", "type": "api", "url": "https://dead", "remote": "always",
@@ -220,6 +277,22 @@ class FetchCase(unittest.TestCase):
         self.assertEqual([o["title"] for o in offers], ["Survivor"])
         self.assertEqual(len(errors), 1)
         self.assertIn("dead", errors[0])
+
+
+class PortalFlagCase(unittest.TestCase):
+    def test_portal_flag_passes_only_that_portal(self):
+        target_id = "workingnomads"
+        with patch("portal_fetch.fetch_all", return_value=([], [])) as mock_fetch:
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc = pf.main(["--portal", target_id])
+        self.assertEqual(rc, 0)
+        self.assertTrue(mock_fetch.called)
+        kwargs = mock_fetch.call_args.kwargs
+        portals = kwargs.get("portals")
+        self.assertIsNotNone(portals)
+        self.assertEqual([p.get("id") for p in portals], [target_id])
+        # fetch_all must not receive the full catalogue.
+        self.assertNotIn("remoteok", [p.get("id") for p in portals])
 
 
 if __name__ == "__main__":

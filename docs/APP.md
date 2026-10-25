@@ -41,6 +41,7 @@ the others. The catalogue covers the two CLI portals (`linkedin-search`,
 `freehire-search`), the public APIs (RemoteOK, Remotive, Jobicy, Himalayas,
 Arbeitnow), one RSS feed (We Work Remotely) and the ATS boards
 (`tools/ats_scan.py`, which owns its own board list in `ats_portals.json`).
+Recent additions: Working Nomads, Landing.jobs and Hacker News Jobs (hnrss).
 
 Boards that publish a full feed take no query, so the query is applied to
 their results here: without it, a search for "radar" returns a feed of sales

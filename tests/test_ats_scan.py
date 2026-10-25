@@ -60,6 +60,61 @@ GREENHOUSE_PAYLOAD = {
 }
 
 
+ASHBY_PAYLOAD = {
+    "company": "Linear",
+    "boardUrl": "https://jobs.ashbyhq.com/linear",
+    "jobPostings": "not-used",
+    "jobs": [
+        {
+            "id": "a1",
+            "title": "Engineer",
+            "jobUrl": "https://jobs.ashbyhq.com/linear/a1",
+            "location": "Remote",
+            "isRemote": True,
+            "publishedAt": "2026-03-04T05:06:07.000Z",
+            "isListed": True,
+        },
+        {
+            "id": "a2",
+            "title": "Designer",
+            "jobUrl": "https://jobs.ashbyhq.com/linear/a2",
+            "location": "Berlin",
+            "isRemote": False,
+            "publishedAt": "2026-02-01T00:00:00.000Z",
+        },
+        {
+            "id": "a3",
+            "title": "Hidden",
+            "jobUrl": "https://jobs.ashbyhq.com/linear/a3",
+            "location": "Nowhere",
+            "isListed": False,
+        },
+        "not-a-job",
+    ],
+}
+
+
+LEVER_PAYLOAD = [
+    {
+        "id": "l1",
+        "text": "Support Engineer",
+        "hostedUrl": "https://jobs.lever.co/leverdemo/l1",
+        "createdAt": 1700000000000,
+        "workplaceType": "remote",
+        "categories": {"location": "San Francisco, CA", "team": "Support"},
+    },
+    {
+        "id": "l2",
+        "text": "Office Manager",
+        "hostedUrl": "https://jobs.lever.co/leverdemo/l2",
+        "createdAt": "not-a-number",
+        "workplaceType": "office",
+        "categories": {"location": "New York"},
+    },
+    "not-a-job",
+]
+
+
 class TestConfig(unittest.TestCase):
     def _write(self, data):
         f = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8")
@@ -236,9 +291,116 @@ class TestScanAll(unittest.TestCase):
         self.assertEqual(len(jobs), 1)
 
     def test_unknown_provider_is_a_failure_not_a_crash(self):
-        jobs, failures = ats.scan_all([{"company": "X", "token": "t", "provider": "lever"}], delay=0)
+        jobs, failures = ats.scan_all([{"company": "X", "token": "t", "provider": "workday"}], delay=0)
         self.assertEqual(jobs, [])
         self.assertIn("unknown provider", failures[0]["error"])
+
+    def test_unknown_provider_error_lists_implemented_providers(self):
+        _, failures = ats.scan_all([{"company": "X", "token": "t", "provider": "workday"}], delay=0)
+        self.assertIn("greenhouse", failures[0]["error"])
+        self.assertIn("ashby", failures[0]["error"])
+        self.assertIn("lever", failures[0]["error"])
+
+    def test_scan_board_dispatches_by_provider(self):
+        # PROVIDERS holds direct function references, so patch the dict.
+        calls = []
+
+        def fake(provider):
+            def fn(board):
+                calls.append(provider)
+                return [], None
+            return fn
+
+        with mock.patch.dict(ats.PROVIDERS, {"ashby": fake("ashby"), "lever": fake("lever")}):
+            ats.scan_board({"company": "X", "token": "t", "provider": "ashby"})
+            ats.scan_board({"company": "X", "token": "t", "provider": "lever"})
+        self.assertEqual(calls, ["ashby", "lever"])
+
+
+class TestAshbyParse(unittest.TestCase):
+    def setUp(self):
+        self.board = {"company": "Linear", "token": "linear", "note": "ashby demo"}
+        self.addCleanup(setattr, ats, "fetch_json", ats.fetch_json)
+        ats.fetch_json = lambda url, timeout=30: (ASHBY_PAYLOAD, None)
+
+    def test_normalizes_two_listings(self):
+        jobs, error = ats.scan_ashby(self.board)
+        self.assertIsNone(error)
+        self.assertEqual([j["title"] for j in jobs], ["Engineer", "Designer"])
+
+    def test_unlisted_jobs_are_dropped(self):
+        jobs, _ = ats.scan_ashby(self.board)
+        self.assertNotIn("Hidden", [j["title"] for j in jobs])
+
+    def test_remote_marked_in_location(self):
+        jobs, _ = ats.scan_ashby(self.board)
+        self.assertEqual(jobs[0]["location"], "Remote (remote)")
+        self.assertEqual(jobs[1]["location"], "Berlin")
+
+    def test_published_at_parsed(self):
+        jobs, _ = ats.scan_ashby(self.board)
+        self.assertEqual(jobs[0]["date"], "2026-03-04")
+
+    def test_schema_matches_portal_clis(self):
+        jobs, _ = ats.scan_ashby(self.board)
+        for job in jobs:
+            self.assertEqual(set(job), {"title", "company", "url", "date", "location",
+                                        "source", "requisition_id", "note"})
+            self.assertEqual(job["source"], "ashby")
+            self.assertEqual(job["company"], "Linear")
+
+    def test_404_is_a_config_error(self):
+        ats.fetch_json = lambda url, timeout=30: (None, "HTTP 404")
+        jobs, error = ats.scan_ashby(self.board)
+        self.assertEqual(jobs, [])
+        self.assertIn("token", error)
+
+    def test_unexpected_shape_is_an_error(self):
+        ats.fetch_json = lambda url, timeout=30: ({"nope": 1}, None)
+        _, error = ats.scan_ashby(self.board)
+        self.assertEqual(error, "unexpected response shape")
+
+
+class TestLeverParse(unittest.TestCase):
+    def setUp(self):
+        self.board = {"company": "Lever Demo", "token": "leverdemo", "note": "lever demo"}
+        self.addCleanup(setattr, ats, "fetch_json", ats.fetch_json)
+        ats.fetch_json = lambda url, timeout=30: (LEVER_PAYLOAD, None)
+
+    def test_epoch_milliseconds_become_dates(self):
+        # 1700000000000 ms = 1700000000 s = 2023-11-14 UTC.
+        jobs, error = ats.scan_lever(self.board)
+        self.assertIsNone(error)
+        self.assertEqual(jobs[0]["date"], "2023-11-14")
+
+    def test_remote_marked_in_location(self):
+        jobs, _ = ats.scan_lever(self.board)
+        self.assertEqual(jobs[0]["location"], "San Francisco, CA (remote)")
+        self.assertEqual(jobs[1]["location"], "New York")
+
+    def test_non_dict_jobs_dropped_and_bad_date_is_none(self):
+        jobs, _ = ats.scan_lever(self.board)
+        self.assertEqual(len(jobs), 2)
+        self.assertIsNone(jobs[1]["date"])
+
+    def test_schema_matches_portal_clis(self):
+        jobs, _ = ats.scan_lever(self.board)
+        for job in jobs:
+            self.assertEqual(set(job), {"title", "company", "url", "date", "location",
+                                        "source", "requisition_id", "note"})
+            self.assertEqual(job["source"], "lever")
+            self.assertEqual(job["company"], "Lever Demo")
+
+    def test_404_is_a_config_error(self):
+        ats.fetch_json = lambda url, timeout=30: (None, "HTTP 404")
+        jobs, error = ats.scan_lever(self.board)
+        self.assertEqual(jobs, [])
+        self.assertIn("token", error)
+
+    def test_root_must_be_an_array(self):
+        ats.fetch_json = lambda url, timeout=30: ({"postings": []}, None)
+        _, error = ats.scan_lever(self.board)
+        self.assertEqual(error, "unexpected response shape")
 
 
 class TestWriteJobs(unittest.TestCase):

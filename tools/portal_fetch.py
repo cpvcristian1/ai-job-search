@@ -414,7 +414,7 @@ def fetch_portal(portal, query="", limit=25, opener=None, runner=None):
     return offers
 
 
-def fetch_all(query="", limit=25, only_enabled=True, path=None, opener=None, runner=None):
+def fetch_all(query="", limit=25, only_enabled=True, path=None, opener=None, runner=None, portals=None):
     """Fetch every enabled portal. Returns (offers, errors).
 
     A portal that fails does not stop the run: its error is returned so the
@@ -422,7 +422,9 @@ def fetch_all(query="", limit=25, only_enabled=True, path=None, opener=None, run
     """
     offers = []
     errors = []
-    for portal in load_registry(path):
+    if portals is None:
+        portals = load_registry(path)
+    for portal in portals:
         if only_enabled and not portal.get("enabled", True):
             continue
         try:
@@ -463,7 +465,7 @@ def main(argv=None):
         only_enabled = False
     else:
         portals = load_registry()
-    offers, errors = fetch_all(query=query, limit=limit, only_enabled=only_enabled)
+    offers, errors = fetch_all(query=query, limit=limit, only_enabled=only_enabled, portals=portals)
     for error in errors:
         print(f"aviso: {error}", file=sys.stderr)
     print(json.dumps(offers, ensure_ascii=False, indent=2))

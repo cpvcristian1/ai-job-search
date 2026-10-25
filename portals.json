@@ -128,6 +128,39 @@
       "enabled": false
     },
     {
+      "id": "workingnomads",
+      "name": "Working Nomads",
+      "type": "api",
+      "url": "https://www.workingnomads.com/api/exposed_jobs/",
+      "fields": {
+        "title": "title",
+        "company": "company_name",
+        "url": "url",
+        "location": "location",
+        "posted_date": "pub_date",
+        "skills": "tags"
+      },
+      "remote": "always",
+      "enabled": true,
+      "note": "Array en la raíz (sin list_key). Feed limitado a ~42 ofertas. pub_date con offset -04:00; el corte YYYY-MM-DD ya lo cubre."
+    },
+    {
+      "id": "landingjobs",
+      "name": "Landing.jobs",
+      "type": "api",
+      "url": "https://landing.jobs/api/v1/jobs?page=1",
+      "fields": {
+        "title": "title",
+        "url": "url",
+        "posted_date": "published_at",
+        "skills": "tags"
+      },
+      "remote": "field",
+      "remote_field": "remote",
+      "enabled": true,
+      "note": "Sin campo company (el slug va en la URL /at/{empresa}/). NO mapear location: `locations` es lista de dicts {city, country_code} y acabaría stringificada. ~6% remote por página; orden no cronológico; paginación ?page=N."
+    },
+    {
       "id": "weworkremotely",
       "name": "We Work Remotely",
       "type": "rss",
@@ -140,6 +173,22 @@
       },
       "remote": "always",
       "enabled": false
+    },
+    {
+      "id": "hnrss",
+      "name": "Hacker News Jobs (hnrss)",
+      "type": "rss",
+      "url": "https://hnrss.org/jobs",
+      "fields": {
+        "title": "title",
+        "url": "link",
+        "posted_date": "pubDate"
+      },
+      "remote": "field",
+      "remote_field": "title",
+      "remote_value": "remote",
+      "enabled": false,
+      "note": "Feed generalista: no marca remoto, se busca 'remote' en el título (aproximación). Desactivado por defecto; el enlace apunta a la empresa, no a HN."
     },
     {
       "id": "greenhouse",
