@@ -52,6 +52,7 @@ import keyword_scanner
 import lifecycle as lc
 import linkedin_intake
 import llm_gateway as lg
+import notifications
 import offer_classify
 import outreach_composer
 import portal_fetch
@@ -745,6 +746,109 @@ def prune_closed_favorites(base_dir):
         "removed": removed,
         "favorites": kept,
         "keys": [_favorite_key(x) for x in kept],
+    }
+
+
+def set_favorite_priority(base_dir, key, priority):
+    """Set 1..5 priority on a saved favorite item by key and return updated list."""
+    k = str(key or "").strip()
+    if not k:
+        raise ValueError("key es obligatorio")
+    try:
+        prio = int(priority)
+    except (TypeError, ValueError):
+        raise ValueError("priority debe ser un entero entre 1 y 5")
+    prio = max(1, min(5, prio))
+    items = read_favorites(base_dir)
+    found = False
+    for it in items:
+        if _favorite_key(it) == k:
+            it["priority"] = prio
+            found = True
+            break
+    if not found:
+        raise ValueError("favorito no encontrado")
+    items.sort(key=lambda x: (-int(x.get("priority") or 3), str(x.get("saved_at") or "")), reverse=False)
+    write_favorites(base_dir, items)
+    return {
+        "ok": True,
+        "key": k,
+        "priority": prio,
+        "favorites": items,
+        "keys": [_favorite_key(x) for x in items],
+    }
+
+
+def build_pipeline_summary(base_dir):
+    """Aggregate candidate funnel metrics and today's recommended actions."""
+    base = Path(base_dir)
+    favs = read_favorites(base_dir)
+    tracker_path = base / "job_search_tracker.csv"
+    rows = []
+    if tracker_path.is_file():
+        try:
+            with open(tracker_path, newline="", encoding="utf-8") as f:
+                rows = list(csv.DictReader(f))
+        except (OSError, csv.Error):
+            rows = []
+
+    counts = {"favorites": len(favs), "applied": 0, "interview": 0, "offer": 0, "hired": 0, "rejected": 0}
+    applied_companies = set()
+    followup_candidates = []
+    today = date.today()
+
+    for r in rows:
+        comp = str(r.get("company") or "").strip()
+        role = str(r.get("role") or "").strip()
+        raw_st = str(r.get("status") or "").strip()
+        norm_st = lc.normalize_status(raw_st) or raw_st.lower()
+        if norm_st in counts:
+            counts[norm_st] += 1
+        elif norm_st == "drafted":
+            pass
+        if comp:
+            applied_companies.add(notifications.normalize_company(comp) or comp.lower())
+        if norm_st == "applied" and comp:
+            dt_str = str(r.get("date") or "").strip()
+            days_waiting = None
+            if dt_str:
+                try:
+                    days_waiting = (today - date.fromisoformat(dt_str[:10])).days
+                except ValueError:
+                    days_waiting = None
+            if days_waiting is not None and days_waiting >= 7:
+                followup_candidates.append({
+                    "type": "followup",
+                    "company": comp,
+                    "role": role,
+                    "days": days_waiting,
+                    "label": f"Seguimiento a {comp} ({days_waiting} d sin respuesta)",
+                })
+
+    pending_favs = []
+    for fav in favs:
+        comp = str(fav.get("company") or "").strip()
+        nc = notifications.normalize_company(comp) or comp.lower()
+        if nc and nc not in applied_companies:
+            pending_favs.append({
+                "type": "apply_favorite",
+                "key": _favorite_key(fav),
+                "company": comp,
+                "role": str(fav.get("title") or "Oferta"),
+                "priority": int(fav.get("priority") or 3),
+                "label": f"Enviar CV a {comp} — {fav.get('title') or 'Oferta'}",
+            })
+    pending_favs.sort(key=lambda x: -x["priority"])
+
+    action_items = (followup_candidates[:2] + pending_favs[:3])[:4]
+    return {
+        "ok": True,
+        "funnel": counts,
+        "actions_today": {
+            "favorites_not_applied": len(pending_favs),
+            "followups_due": len(followup_candidates),
+            "items": action_items,
+        },
     }
 
 
@@ -1817,6 +1921,8 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/favorites":
             favs = read_favorites(ROOT)
             self._json({"ok": True, "favorites": favs, "keys": [_favorite_key(x) for x in favs]})
+        elif path == "/api/pipeline/summary":
+            self._json(build_pipeline_summary(ROOT))
         elif path == "/api/telegram/status":
             self._json(telegram_status(ROOT))
         elif path == "/api/report":
@@ -2014,12 +2120,25 @@ class Handler(BaseHTTPRequestHandler):
             self._json(telegram_test(ROOT))
         elif path == "/api/settings":
             body = self._body()
-            model = (body.get("model") or "").strip()
             data = read_settings()
-            if model:
-                data["model"] = model
-            else:
-                data.pop("model", None)
+            if "model" in body:
+                model = (body.get("model") or "").strip()
+                if model:
+                    data["model"] = model
+                else:
+                    data.pop("model", None)
+            if "discord_webhook_url" in body:
+                wurl = str(body.get("discord_webhook_url") or "").strip()
+                if wurl:
+                    data["discord_webhook_url"] = wurl
+                else:
+                    data.pop("discord_webhook_url", None)
+            if "dream_companies" in body:
+                dreams = notifications.parse_dream_companies(body.get("dream_companies"))
+                if dreams:
+                    data["dream_companies"] = dreams
+                else:
+                    data.pop("dream_companies", None)
             write_settings(data)
             self._json(data)
         elif path == "/api/preferences/dealbreakers":
@@ -2721,6 +2840,29 @@ class Handler(BaseHTTPRequestHandler):
             self._json(check_favorite_links(ROOT))
         elif path == "/api/favorites/prune":
             self._json(prune_closed_favorites(ROOT))
+        elif path == "/api/favorites/priority":
+            body = self._body()
+            try:
+                res = set_favorite_priority(ROOT, body.get("key"), body.get("priority"))
+                self._json(res)
+            except ValueError as exc:
+                self._json({"ok": False, "error": str(exc)}, 400)
+        elif path == "/api/notifications/test":
+            body = self._body()
+            settings = read_settings()
+            wurl = str(body.get("webhook_url") or settings.get("discord_webhook_url") or os.environ.get("DISCORD_WEBHOOK_URL") or "").strip()
+            if not wurl:
+                return self._json({"ok": False, "error": "Configura primero la URL del webhook Discord"}, 400)
+            sample_offer = [{
+                "title": "Alerta de prueba (AI / Software Engineer)",
+                "company": "AutoJob Notificaciones",
+                "location": "Remoto · España",
+                "unified_match_pct": 95,
+                "url": "https://github.com/cpvcristian1/ai-job-search",
+                "_alert_reason": "dream_company",
+            }]
+            res = notifications.send_discord_webhook(wurl, sample_offer, title="Prueba de alerta AutoJob")
+            self._json(res, 200 if res.get("ok") else 400)
         elif path == "/api/feedback":
             body = self._body()
             label = str(body.get("label") or "").strip().lower()
@@ -2813,8 +2955,11 @@ def _start_auto_sync_daemon():
 
 
 def main():
-    port = 8931
-    bind_host = "127.0.0.1"
+    try:
+        port = int(os.environ.get("PORT") or os.environ.get("AUTOJOB_PORT") or 8931)
+    except ValueError:
+        port = 8931
+    bind_host = (os.environ.get("AUTOJOB_BIND") or "127.0.0.1").strip() or "127.0.0.1"
     open_browser = True
     args = sys.argv[1:]
     i = 0

@@ -1,0 +1,21 @@
+services:
+  autojob:
+    build: .
+    container_name: autojob-server
+    restart: unless-stopped
+    ports:
+      - "8931:8931"
+    env_file:
+      - .env
+    environment:
+      PORT: "8931"
+      AUTOJOB_BIND: "0.0.0.0"
+      AUTOJOB_AI_MODE: "api_only"
+    volumes:
+      - ./job_scraper:/app/job_scraper
+      - ./.claude/skills/job-scraper/job_scraper:/app/.claude/skills/job-scraper/job_scraper
+      - ./profile:/app/profile
+      - ./cv:/app/cv
+      - ./reports:/app/reports
+      - ./company_research:/app/company_research
+      - ./.opencode/dashboard/settings.json:/app/.opencode/dashboard/settings.json

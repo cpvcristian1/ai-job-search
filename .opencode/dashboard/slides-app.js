@@ -108,6 +108,8 @@
     // Ajustes Drawer
     drawerOpen: false,
     trackerRows: [],
+    pipelineSummary: null,
+    drawerSettings: {},
     aiStatus: null,
     syncStatus: null,
     portalDoctor: null,
@@ -358,6 +360,9 @@
           .catch(() => {});
         api('/api/saved-searches', {}, 4000)
           .then(d => { if (d && Array.isArray(d.searches)) state.savedSearches = d.searches; })
+          .catch(() => {});
+        api('/api/pipeline/summary', {}, 4000)
+          .then(d => { if (d && d.ok) state.pipelineSummary = d; })
           .catch(() => {});
         api('/api/favorites', {}, 4000)
           .then(d => {
@@ -1187,6 +1192,91 @@
     rec.start();
   }
 
+  function parseNaturalSearch(raw) {
+    let text = String(raw || '').trim();
+    let changedFilter = false;
+    if (/\b(sin\s+consultoras?|sin\s+intermediarios|no\s+recruiters)\b/i.test(text)) {
+      state.hideNoise = true;
+      text = text.replace(/\b(sin\s+consultoras?|sin\s+intermediarios|no\s+recruiters)\b/ig, ' ');
+      changedFilter = true;
+    }
+    if (/\b(espa[ñn]a|spain)\b/i.test(text)) {
+      state.filterSpain = true;
+      text = text.replace(/\b(espa[ñn]a|spain)\b/ig, ' ');
+      changedFilter = true;
+    }
+    if (/\b(remoto|remote|teletrabajo)\b/i.test(text)) {
+      state.filterRemote = true;
+      text = text.replace(/\b(remoto|remote|teletrabajo)\b/ig, ' ');
+      changedFilter = true;
+    }
+    // Convert "sin <palabra>" into "-<palabra>" exclusion syntax
+    text = text.replace(/\bsin\s+([a-zA-Z0-9_+#.-]+)/ig, '-$1');
+    text = text.replace(/\b(en|con|de|para|trabajos?|ofertas?|puestos?)\b/ig, ' ');
+    text = text.replace(/\s+/g, ' ').trim();
+    return { cleanedQuery: text, changedFilter };
+  }
+
+  function dictateSearchQuery() {
+    const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!Rec) {
+      showToast('Búsqueda por voz no disponible en este navegador');
+      return;
+    }
+    const rec = new Rec();
+    rec.lang = 'es-ES';
+    rec.interimResults = false;
+    showToast('Escuchando búsqueda...');
+    rec.onresult = (ev) => {
+      const spoken = ev.results && ev.results[0] && ev.results[0][0] ? ev.results[0][0].transcript : '';
+      if (!spoken) return;
+      const parsed = parseNaturalSearch(spoken);
+      state.searchQuery = parsed.cleanedQuery;
+      syncSlide3FilterChips();
+      if (state.browseMode === 'map') loadMapOffers();
+      else loadListOffers();
+    };
+    rec.onerror = () => showToast('No se pudo capturar la voz');
+    rec.start();
+  }
+
+  function downloadInterviewIcs() {
+    const off = state.selectedOffer || {};
+    const title = String(off.title || 'Entrevista técnica').replace(/[\r\n,;]+/g, ' ').trim();
+    const company = String(off.company || 'Empresa').replace(/[\r\n,;]+/g, ' ').trim();
+    const url = String(off.url || '').trim();
+    const start = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    start.setHours(10, 0, 0, 0);
+    const end = new Date(start.getTime() + 45 * 60 * 1000);
+    const fmt = (d) => d.toISOString().replace(/[-:]/g, '').split('.')[0] + 'Z';
+    const uid = 'autojob-' + Date.now() + '@autojob.local';
+    const ics = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//AutoJob//Interview Prep//ES',
+      'BEGIN:VEVENT',
+      'UID:' + uid,
+      'DTSTAMP:' + fmt(new Date()),
+      'DTSTART:' + fmt(start),
+      'DTEND:' + fmt(end),
+      'SUMMARY:Entrevista ' + company + ' - ' + title,
+      'DESCRIPTION:' + ('Preparación de entrevista con AutoJob' + (url ? '\\nOferta: ' + url : '')),
+      'END:VEVENT',
+      'END:VCALENDAR',
+    ].join('\r\n');
+    const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' });
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = 'entrevista-' + company.toLowerCase().replace(/[^a-z0-9]+/g, '-') + '.ics';
+    document.body.appendChild(link);
+    link.click();
+    setTimeout(() => {
+      URL.revokeObjectURL(link.href);
+      link.remove();
+    }, 100);
+    showToast('Evento descargado para tu calendario (.ics)');
+  }
+
   // --- Slide 8: Mercado Oculto (Espontáneas) ---
   async function previewHiddenMarket() {
     state.hmPreviewLoading = true;
@@ -1244,18 +1334,22 @@
     state.drawerOpen = true;
     renderDrawer();
     try {
-      const [tr, ai, sy, db, doc] = await Promise.all([
+      const [tr, ai, sy, db, doc, sum, stg] = await Promise.all([
         api('/api/tracker').catch(() => ({ rows: [] })),
         api('/api/ai/status').catch(() => null),
         api('/api/portals/sync-status').catch(() => null),
         api('/api/preferences/dealbreakers').catch(() => null),
         api('/api/portals/doctor').catch(() => null),
+        api('/api/pipeline/summary').catch(() => null),
+        api('/api/settings').catch(() => ({})),
       ]);
       state.trackerRows = (tr && tr.rows) || [];
       state.aiStatus = ai;
       state.syncStatus = sy;
       if (db && db.dealbreakers) state.dealbreakers = db.dealbreakers;
       if (doc && doc.ok) state.portalDoctor = doc;
+      if (sum && sum.ok) state.pipelineSummary = sum;
+      if (stg && typeof stg === 'object') state.drawerSettings = stg;
       renderDrawer();
     } catch (_) {}
   }
@@ -1307,7 +1401,13 @@
 
   async function saveServerConnection(customUrl) {
     const inp = document.getElementById('drawerServerUrl');
+    const tokInp = document.getElementById('drawerApiToken');
     const raw = customUrl != null ? customUrl : (inp ? inp.value.trim() : '');
+    if (tokInp) {
+      const tok = tokInp.value.trim();
+      if (tok) localStorage.setItem('autojob_api_token', tok);
+      else localStorage.removeItem('autojob_api_token');
+    }
     try {
       const normalized = (window.MobileConfig && window.MobileConfig.normalizeServerUrl)
         ? window.MobileConfig.normalizeServerUrl(raw)
@@ -1522,14 +1622,20 @@
       ? `${I.svg('list', '', 17)} Ver en lista`
       : `${I.svg('mapPin', '', 17)} Ver en mapa`;
 
+    const hasSpeech = Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
     const controlsHtml = `
       <div style="display:flex; gap:8px;">
         <div style="flex:1; position:relative;">
-          <input id="offerSearchInput" type="search" class="field-input" style="padding-left:40px;"
-            placeholder="Puesto, ciudad o -excluir..." value="${esc(state.searchQuery)}" />
+          <input id="offerSearchInput" type="search" class="field-input" style="padding-left:40px;${hasSpeech ? ' padding-right:42px;' : ''}"
+            placeholder="Puesto, ciudad o ej. 'python remoto españa'..." value="${esc(state.searchQuery)}" />
           <span style="position:absolute; left:12px; top:50%; transform:translateY(-50%); color:var(--text-muted); pointer-events:none;">
             ${I.svg('search', '', 18)}
           </span>
+          ${hasSpeech ? `
+            <button id="btnVoiceSearch" type="button" title="Buscar por voz"
+              style="position:absolute; right:6px; top:50%; transform:translateY(-50%); background:none; border:none; color:var(--accent); cursor:pointer; padding:6px; display:flex;">
+              ${I.svg('mic', '', 18)}
+            </button>` : ''}
         </div>
         <button id="btnToggleBrowseMode" class="btn-soft" style="flex-shrink:0;">${modeBtnLabel}</button>
       </div>
@@ -1967,6 +2073,9 @@
               ${I.svg('mic', '', 20)}
             </button>
           </div>
+          <button id="btnDownloadInterviewIcs" type="button" class="btn-soft" style="min-height:40px; font-size:13.5px;">
+            ${I.svg('briefcase', '', 16)} Añadir recordatorio al calendario (.ics)
+          </button>
           ${state.recordingVoice ? `<div class="slide-caption" style="color:var(--accent); font-weight:700;">Escuchando tu voz...</div>` : ''}
         </div>
 
@@ -2138,10 +2247,47 @@
     const sy = state.syncStatus || {};
     const syOffers = sy.total_deduped || sy.total_offers || state.mapTotalOffers;
     const db = state.dealbreakers || {};
+    const pSum = state.pipelineSummary || {};
+    const funnel = pSum.funnel || {};
+    const actToday = pSum.actions_today || {};
+    const actionItems = Array.isArray(actToday.items) ? actToday.items : [];
+    const stg = state.drawerSettings || {};
+    const discordUrl = String(stg.discord_webhook_url || '');
+    const dreamList = Array.isArray(stg.dream_companies) ? stg.dream_companies.join(', ') : '';
+    const savedToken = localStorage.getItem('autojob_api_token') || '';
     const body = document.getElementById('drawerBody');
     const savedUrl = getServerUrl();
 
     body.innerHTML = `
+      <div class="glass-card" style="padding:14px; display:flex; flex-direction:column; gap:8px;">
+        <div style="font-weight:800; display:flex; align-items:center; justify-content:space-between;">
+          <span style="display:flex; align-items:center; gap:8px;">${I.svg('sparkles', '', 18)} Qué hacer hoy</span>
+          <span class="pill-badge pill-badge--accent">${actionItems.length}</span>
+        </div>
+        <div style="display:grid; grid-template-columns:repeat(4,1fr); gap:6px; text-align:center;">
+          <div style="padding:6px 4px; border-radius:10px; background:var(--glass-surface);">
+            <div style="font-size:15px; font-weight:800;">${funnel.favorites ?? state.favorites.length}</div>
+            <div class="slide-caption" style="font-size:10.5px;">Favs</div>
+          </div>
+          <div style="padding:6px 4px; border-radius:10px; background:var(--glass-surface);">
+            <div style="font-size:15px; font-weight:800;">${funnel.applied ?? 0}</div>
+            <div class="slide-caption" style="font-size:10.5px;">Enviadas</div>
+          </div>
+          <div style="padding:6px 4px; border-radius:10px; background:var(--glass-surface);">
+            <div style="font-size:15px; font-weight:800;">${funnel.interview ?? 0}</div>
+            <div class="slide-caption" style="font-size:10.5px;">Entrev.</div>
+          </div>
+          <div style="padding:6px 4px; border-radius:10px; background:var(--glass-surface);">
+            <div style="font-size:15px; font-weight:800;">${funnel.offer ?? 0}</div>
+            <div class="slide-caption" style="font-size:10.5px;">Ofertas</div>
+          </div>
+        </div>
+        ${actionItems.length ? `
+          <div style="display:flex; flex-direction:column; gap:4px; margin-top:2px;">
+            ${actionItems.slice(0, 3).map(a => `<div style="font-size:12.5px; color:var(--text-sub);">• ${esc(a.label || '')}</div>`).join('')}
+          </div>` : `<div class="slide-caption" style="font-size:12px;">Todo al día: guarda ofertas o registra un envío.</div>`}
+      </div>
+
       <div class="glass-card" style="padding:14px;">
         <div style="display:flex; align-items:center; justify-content:space-between;">
           <div style="font-weight:800; display:flex; align-items:center; gap:8px;">${I.svg('heartFilled', '', 18)} Mis favoritos</div>
@@ -2149,11 +2295,17 @@
         </div>
         ${state.favorites.length ? `
           <div style="margin-top:10px; display:flex; flex-direction:column; gap:6px;">
-            ${state.favorites.slice(0, 4).map((f, idx) => `
-              <button data-drawer-fav-idx="${idx}" style="background:none; border:none; padding:4px 0; text-align:left; cursor:pointer; color:inherit; font-size:13px; display:flex; justify-content:space-between; gap:8px;">
-                <span style="font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${esc(f.title || 'Oferta')}</span>
-                <span class="slide-caption" style="font-size:12px; flex-shrink:0;">${esc(f.company || '')}</span>
-              </button>`).join('')}
+            ${state.favorites.slice(0, 5).map((f, idx) => `
+              <div style="display:flex; align-items:center; gap:6px;">
+                <button data-drawer-fav-idx="${idx}" style="flex:1; min-width:0; background:none; border:none; padding:4px 0; text-align:left; cursor:pointer; color:inherit; font-size:13px; display:flex; justify-content:space-between; gap:8px;">
+                  <span style="font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${esc(f.title || 'Oferta')}</span>
+                  <span class="slide-caption" style="font-size:12px; flex-shrink:0;">${esc(f.company || '')}</span>
+                </button>
+                <button data-drawer-fav-prio="${idx}" title="Cambiar prioridad (1-5)"
+                  style="flex-shrink:0; border:1px solid var(--glass-outline); background:var(--glass-surface); color:var(--accent); border-radius:999px; font-size:11px; font-weight:800; padding:2px 7px; cursor:pointer;">
+                  P${Number(f.priority || 3)}
+                </button>
+              </div>`).join('')}
           </div>` : `<div class="slide-caption" style="margin-top:6px;">Guarda puestos con el corazón para revisarlos luego.</div>`}
       </div>
 
@@ -2227,10 +2379,24 @@
       </div>
 
       <div class="glass-card" style="padding:14px; display:flex; flex-direction:column; gap:8px;">
-        <div style="font-weight:800; display:flex; align-items:center; gap:8px;">${I.svg('wifi', '', 18)} Servidor de tu PC</div>
+        <div style="font-weight:800; display:flex; align-items:center; gap:8px;">${I.svg('mail', '', 18)} Alertas Discord (Dream Companies)</div>
+        <input id="drawerDiscordUrl" type="url" class="field-input" style="min-height:42px; font-size:13.5px;"
+          value="${esc(discordUrl)}" placeholder="https://discord.com/api/webhooks/..." />
+        <input id="drawerDreamCompanies" type="text" class="field-input" style="min-height:42px; font-size:13.5px;"
+          value="${esc(dreamList)}" placeholder="Empresas soñadas (ej. Stripe, Mistral, Canonical)" />
+        <div style="display:flex; gap:8px;">
+          <button id="btnDrawerSaveAlerts" class="btn-soft" style="flex:1; min-height:40px; font-size:13.5px;">Guardar alertas</button>
+          <button id="btnDrawerTestAlert" class="btn-soft" style="min-height:40px; font-size:13.5px;">Probar</button>
+        </div>
+      </div>
+
+      <div class="glass-card" style="padding:14px; display:flex; flex-direction:column; gap:8px;">
+        <div style="font-weight:800; display:flex; align-items:center; gap:8px;">${I.svg('wifi', '', 18)} Servidor remoto / PC</div>
         <div class="slide-caption" style="color:${state.healthOk ? 'var(--ok)' : 'var(--err)'}; font-weight:700;">${esc(state.healthText)}</div>
         <input id="drawerServerUrl" type="url" class="field-input" style="min-height:42px; font-size:14px;"
-          value="${esc(savedUrl)}" placeholder="http://127.0.0.1:8931 o https://...ts.net" />
+          value="${esc(savedUrl)}" placeholder="https://tu-servidor.ts.net o http://127.0.0.1:8931" />
+        <input id="drawerApiToken" type="password" class="field-input" style="min-height:42px; font-size:14px;"
+          value="${esc(savedToken)}" placeholder="Token Bearer (AUTOJOB_API_TOKEN)" />
         <div style="display:flex; gap:8px;">
           <button id="btnDrawerSaveServer" class="btn-soft" style="flex:1; min-height:42px; font-size:14px;">Conectar</button>
           <button id="btnDrawerUsb" class="btn-soft" style="min-height:42px; font-size:13px;">USB Local</button>
@@ -2251,6 +2417,61 @@
         }
       };
     });
+    body.querySelectorAll('[data-drawer-fav-prio]').forEach(btn => {
+      btn.onclick = async () => {
+        const idx = Number(btn.getAttribute('data-drawer-fav-prio'));
+        const off = state.favorites[idx];
+        if (!off) return;
+        const curr = Number(off.priority || 3);
+        const next = curr >= 5 ? 1 : curr + 1;
+        try {
+          const res = await api('/api/favorites/priority', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ key: offerFavKey(off), priority: next }),
+          });
+          if (res && Array.isArray(res.favorites)) setFavoritesState(res.favorites);
+          showToast('Prioridad P' + next);
+          renderDrawer();
+        } catch (e) {
+          showToast('Error: ' + e.message);
+        }
+      };
+    });
+    const bSaveAl = document.getElementById('btnDrawerSaveAlerts');
+    if (bSaveAl) {
+      bSaveAl.onclick = async () => {
+        const wurl = (document.getElementById('drawerDiscordUrl').value || '').trim();
+        const dreams = (document.getElementById('drawerDreamCompanies').value || '').trim();
+        try {
+          const res = await api('/api/settings', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ discord_webhook_url: wurl, dream_companies: dreams }),
+          });
+          if (res) state.drawerSettings = res;
+          showToast('Alertas Discord guardadas');
+        } catch (e) {
+          showToast('Error: ' + e.message);
+        }
+      };
+    }
+    const bTestAl = document.getElementById('btnDrawerTestAlert');
+    if (bTestAl) {
+      bTestAl.onclick = async () => {
+        const wurl = (document.getElementById('drawerDiscordUrl').value || '').trim();
+        try {
+          await api('/api/notifications/test', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ webhook_url: wurl }),
+          });
+          showToast('Alerta de prueba enviada a Discord');
+        } catch (e) {
+          showToast('Error enviando prueba: ' + e.message);
+        }
+      };
+    }
     document.getElementById('btnDrawerSaveAi').onclick = saveAiKeyFromDrawer;
     document.getElementById('btnDrawerSync').onclick = triggerPortalSyncNow;
     const bDoc = document.getElementById('btnToggleDoctor');
@@ -2313,29 +2534,30 @@
     // Slide 3
     const searchInp = document.getElementById('offerSearchInput');
     if (searchInp) {
-      searchInp.onkeydown = (ev) => {
-        if (ev.key === 'Enter') {
-          ev.preventDefault();
-          const val = searchInp.value;
-          searchInp.dataset.submittedVal = val;
-          state.searchQuery = val;
-          setTimeout(() => {
-            if (state.browseMode === 'map') loadMapOffers();
-            else loadListOffers();
-          }, 0);
-        }
-      };
-      searchInp.onchange = () => {
-        const val = searchInp.value;
-        if (searchInp.dataset.submittedVal === val && state.searchQuery === val) return;
-        searchInp.dataset.submittedVal = val;
-        state.searchQuery = val;
+      const commitSearch = (rawVal) => {
+        const parsed = parseNaturalSearch(rawVal);
+        searchInp.dataset.submittedVal = parsed.cleanedQuery;
+        state.searchQuery = parsed.cleanedQuery;
+        if (parsed.changedFilter) syncSlide3FilterChips();
         setTimeout(() => {
           if (state.browseMode === 'map') loadMapOffers();
           else loadListOffers();
         }, 0);
       };
+      searchInp.onkeydown = (ev) => {
+        if (ev.key === 'Enter') {
+          ev.preventDefault();
+          commitSearch(searchInp.value);
+        }
+      };
+      searchInp.onchange = () => {
+        const val = searchInp.value;
+        if (searchInp.dataset.submittedVal === val && state.searchQuery === val) return;
+        commitSearch(val);
+      };
     }
+    const bVoiceSearch = document.getElementById('btnVoiceSearch');
+    if (bVoiceSearch) bVoiceSearch.onclick = dictateSearchQuery;
     const togMode = document.getElementById('btnToggleBrowseMode');
     if (togMode) {
       togMode.onclick = () => {
@@ -2605,6 +2827,8 @@
     if (bEval) bEval.onclick = evaluateInterviewAnswer;
     const bMic = document.getElementById('btnDictateVoice');
     if (bMic) bMic.onclick = dictateVoice;
+    const bIcs = document.getElementById('btnDownloadInterviewIcs');
+    if (bIcs) bIcs.onclick = downloadInterviewIcs;
     const bHome = document.getElementById('btnBackToHome');
     if (bHome) bHome.onclick = () => goSlide(2);
 

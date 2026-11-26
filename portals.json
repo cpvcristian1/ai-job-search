@@ -413,6 +413,26 @@
       "note": "Issues abiertos de contratación tech en GitHub."
     },
     {
+      "id": "github-md-swe",
+      "name": "GitHub Job Tables (SWE / New Grad)",
+      "type": "api",
+      "adapter": "github_markdown",
+      "url": "https://raw.githubusercontent.com/SimplifyJobs/New-Grad-Positions/dev/README.md",
+      "default_limit": 50,
+      "fields": {
+        "title": "title",
+        "company": "company",
+        "url": "url",
+        "location": "location",
+        "posted_date": "posted_date",
+        "description": "description"
+      },
+      "remote": "field",
+      "remote_field": "remote",
+      "enabled": true,
+      "note": "Tablas Markdown/HTML curadas en GitHub (patrón apply-potato)."
+    },
+    {
       "id": "jobspy-spain",
       "name": "JobSpy (Indeed España / LinkedIn)",
       "type": "api",

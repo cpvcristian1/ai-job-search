@@ -693,6 +693,110 @@ def _fetch_jobspy_optional(portal, query="", limit=25):
     return out[:limit]
 
 
+def _fetch_github_markdown(portal, query="", limit=25, opener=None):
+    """Parse Markdown pipe tables or HTML <tr> tables from a GitHub job list README."""
+    url = str(portal.get("url") or "").strip()
+    if not url:
+        raise PortalError(f"{portal.get('id')}: falta URL en github_markdown")
+    try:
+        raw = _open(url, opener=opener)
+        text = raw.decode("utf-8", "replace")
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        raise PortalError(f"{portal.get('id')}: error GitHub Markdown ({exc})")
+
+    def _clean_cell(cell_html):
+        # Extract first href if present before stripping tags/markdown links
+        m_href = re.search(r'href=["\'](https?://[^"\']+)["\']', cell_html, flags=re.IGNORECASE)
+        if not m_href:
+            m_href = re.search(r'\[[^\]]*\]\((https?://[^)\s]+)\)', cell_html)
+        href = m_href.group(1).strip() if m_href else ""
+        plain = re.sub(r'\[([^\]]+)\]\([^)]+\)', r'\1', cell_html)
+        plain = html_lib.unescape(re.sub(r"<[^>]+>", " ", plain))
+        plain = re.sub(r"[*_`↳🔥🎓🛂🇺🇸]+", " ", plain)
+        plain = re.sub(r"\s+", " ", plain).strip()
+        return plain, href
+
+    out = []
+    last_company = ""
+    # Strategy A: HTML <tr> rows (used by SimplifyJobs / modern GitHub lists)
+    tr_blocks = re.findall(r"<tr[^>]*>(.*?)</tr>", text, flags=re.IGNORECASE | re.DOTALL)
+    for tr in tr_blocks:
+        tds = re.findall(r"<td[^>]*>(.*?)</td>", tr, flags=re.IGNORECASE | re.DOTALL)
+        if len(tds) < 3:
+            continue
+        comp_txt, comp_href = _clean_cell(tds[0])
+        role_txt, role_href = _clean_cell(tds[1])
+        loc_txt, _ = _clean_cell(tds[2])
+        link_url = role_href or comp_href
+        for td in tds[3:]:
+            _, h = _clean_cell(td)
+            if h and ("simplify" not in h.lower() or not link_url):
+                link_url = h if "simplify.jobs" not in h.lower() else (link_url or h)
+        if not comp_txt and last_company:
+            comp_txt = last_company
+        elif comp_txt:
+            last_company = comp_txt
+        if not role_txt or not link_url:
+            continue
+        if role_txt.lower() in ("role", "position", "title") and comp_txt.lower() == "company":
+            continue
+        out.append({
+            "title": role_txt[:140],
+            "company": comp_txt[:100] or "GitHub List",
+            "url": link_url,
+            "location": loc_txt[:120],
+            "remote": "remote" in loc_txt.lower() or "remoto" in loc_txt.lower(),
+            "posted_date": None,
+            "description": f"{comp_txt} - {role_txt} ({loc_txt})".strip(),
+            "skills": [],
+        })
+        if len(out) >= limit * 2:
+            break
+
+    # Strategy B: Markdown pipe tables | Company | Role | Location | Link |
+    if not out:
+        for line in text.splitlines():
+            s = line.strip()
+            if not s.startswith("|") or s.count("|") < 3:
+                continue
+            if re.match(r"^\|[\s:\-|]+$", s):
+                continue
+            cells = [c.strip() for c in s.strip("|").split("|")]
+            if len(cells) < 3:
+                continue
+            comp_txt, comp_href = _clean_cell(cells[0])
+            role_txt, role_href = _clean_cell(cells[1])
+            loc_txt, _ = _clean_cell(cells[2])
+            if role_txt.lower() in ("role", "position", "title") or comp_txt.lower() in ("company", "empresa"):
+                continue
+            link_url = role_href or comp_href
+            for c in cells[3:]:
+                _, h = _clean_cell(c)
+                if h:
+                    link_url = h
+                    break
+            if not comp_txt and last_company:
+                comp_txt = last_company
+            elif comp_txt:
+                last_company = comp_txt
+            if not role_txt or not link_url:
+                continue
+            out.append({
+                "title": role_txt[:140],
+                "company": comp_txt[:100] or "GitHub List",
+                "url": link_url,
+                "location": loc_txt[:120],
+                "remote": "remote" in loc_txt.lower() or "remoto" in loc_txt.lower(),
+                "posted_date": None,
+                "description": f"{comp_txt} - {role_txt} ({loc_txt})".strip(),
+                "skills": [],
+            })
+            if len(out) >= limit * 2:
+                break
+
+    return out[:limit]
+
+
 def fetch_portal(portal, query="", limit=25, opener=None, runner=None):
     """Return the normalised offers of one portal.
 
@@ -705,6 +809,8 @@ def fetch_portal(portal, query="", limit=25, opener=None, runner=None):
         data = _fetch_hn_whoishiring(portal, query, effective_limit, opener=opener)
     elif kind == "github_hiring":
         data = _fetch_github_hiring(portal, query, effective_limit, opener=opener)
+    elif kind == "github_markdown":
+        data = _fetch_github_markdown(portal, query, effective_limit, opener=opener)
     elif kind == "jobspy":
         data = _fetch_jobspy_optional(portal, query, effective_limit)
     elif kind == "cli":

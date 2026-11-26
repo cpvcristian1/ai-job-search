@@ -30,6 +30,7 @@ if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
 import job_key
+import notifications
 import portal_fetch
 
 SEEN_CANDIDATES_REL = (
@@ -283,6 +284,7 @@ def sync_all_portals(
     today = datetime.now(timezone.utc).date().isoformat()
     new_added = 0
     updated_existing = 0
+    newly_added_offers: list[dict[str, Any]] = []
 
     for off in fetched_offers:
         if not isinstance(off, dict):
@@ -346,6 +348,7 @@ def sync_all_portals(
                 if off.get(fld) is not None:
                     entry[fld] = off.get(fld)
             seen[key] = entry
+            newly_added_offers.append({"key": key, **entry})
             if url:
                 url_to_key[url] = key
 
@@ -353,6 +356,11 @@ def sync_all_portals(
     pruned_stale = _prune_stale_seen(seen, prune_stale_days=prune_stale_days, today_dt=now_dt)
 
     _atomic_write_json(seen_path, {"seen": seen})
+    if newly_added_offers:
+        try:
+            notifications.notify_sync_highlights(base, newly_added_offers, settings=settings, opener=opener)
+        except Exception:
+            pass
 
     by_portal: dict[str, int] = {}
     for entry in seen.values():
