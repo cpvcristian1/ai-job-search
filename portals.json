@@ -1,33 +1,56 @@
 {
-  "version": 1,
-  "note": "Catalogue of job sources for the app. `enabled` is what the app writes; `fields` maps each source's own field names onto the shared offer schema (title, company, url, location, posted_date, skills). `remote` is 'always', 'never', or 'field' (read `remote_field`).",
+  "version": 2,
+  "note": "Catalogue of job sources for AutoJob. High `default_limit` unlocks full feeds during periodic sync; tests and previews can still pass explicit smaller limits.",
   "portals": [
     {
-      "id": "freehire",
-      "name": "freehire.me",
-      "type": "cli",
-      "command": "bun run .agents/skills/freehire-search/cli/src/cli.ts search -q {query} --limit {limit} --format json",
-      "list_key": "results",
+      "id": "spanish-top-tech",
+      "name": "Spanish Top Tech (~800 ATS España)",
+      "type": "api",
+      "url": "https://spanishtoptechcompanies.com/api/v1/jobs.json",
+      "list_key": "jobs",
+      "default_limit": 20000,
       "fields": {
         "title": "title",
         "company": "company",
         "url": "url",
         "location": "location",
-        "posted_date": "date",
-        "skills": "skills"
+        "posted_date": "posted_at",
+        "skills": "keywords"
       },
       "remote": "field",
-      "remote_field": "work_mode",
+      "remote_field": "workplace",
       "remote_value": "remote",
-      "enabled": true
+      "enabled": true,
+      "note": "Índice diario de ~800 boards ATS en España y remoto-España (CC BY-SA 4.0, spanishtoptechcompanies.com)."
+    },
+    {
+      "id": "greenhouse",
+      "name": "Direct ATS Boards (9 motores)",
+      "type": "ats",
+      "boards_file": "ats_portals.json",
+      "command": "python tools/ats_scan.py --config {boards_file} --out {out_file}",
+      "list_key": "jobs",
+      "default_limit": 10000,
+      "fields": {
+        "title": "title",
+        "company": "company",
+        "url": "url",
+        "location": "location",
+        "posted_date": "date"
+      },
+      "remote": "location_contains",
+      "remote_value": "remote",
+      "enabled": true,
+      "note": "Escáner directo multi-ATS (Greenhouse, Ashby, Lever, SmartRecruiters, Workable, Teamtailor, Recruitee, Personio, BambooHR)."
     },
     {
       "id": "linkedin",
-      "name": "LinkedIn",
+      "name": "LinkedIn (Remoto)",
       "type": "cli",
       "command": "bun run .agents/skills/linkedin-search/cli/src/cli.ts search --query {query} --location {location} --limit {limit} --format json",
       "location": "Remote",
       "list_key": "results",
+      "default_limit": 100,
       "fields": {
         "title": "title",
         "company": "company",
@@ -42,18 +65,97 @@
       "enabled": true
     },
     {
+      "id": "linkedin-spain",
+      "name": "LinkedIn (España)",
+      "type": "cli",
+      "command": "bun run .agents/skills/linkedin-search/cli/src/cli.ts search --query {query} --location {location} --limit {limit} --format json",
+      "location": "Spain",
+      "list_key": "results",
+      "default_limit": 100,
+      "fields": {
+        "title": "title",
+        "company": "company",
+        "url": "url",
+        "location": "location",
+        "posted_date": "postedDate",
+        "skills": "skills"
+      },
+      "remote": "field",
+      "remote_field": "workMode",
+      "remote_value": "remote",
+      "enabled": true
+    },
+    {
+      "id": "freehire",
+      "name": "freehire.me (API pública)",
+      "type": "api",
+      "url": "https://freehire.me/api/v1/jobs/search?q={query}&limit=100&offset={offset}",
+      "list_key": "data",
+      "default_limit": 300,
+      "pagination": {
+        "type": "offset",
+        "start": 0,
+        "step": 100,
+        "max_pages": 3
+      },
+      "fields": {
+        "title": "title",
+        "company": "company",
+        "url": "apply_url",
+        "location": "location",
+        "posted_date": "posted_at",
+        "skills": "skills",
+        "description": "description"
+      },
+      "remote": "field",
+      "remote_field": "work_mode",
+      "remote_value": "remote",
+      "enabled": true,
+      "note": "API HTTP pública sin clave de strelov1/freehire (8M+ ofertas indexadas)."
+    },
+    {
+      "id": "aidevboard",
+      "name": "AI Dev Board (IA/ML directo)",
+      "type": "api",
+      "url": "https://aidevboard.com/api/v1/jobs?page={page}&per_page=100",
+      "list_key": "jobs",
+      "default_limit": 600,
+      "pagination": {
+        "type": "page",
+        "start": 1,
+        "step": 1,
+        "max_pages": 6
+      },
+      "fields": {
+        "title": "title",
+        "company": "company_name",
+        "url": "apply_url",
+        "location": "location",
+        "posted_date": "published_at",
+        "skills": "tags",
+        "description": "description"
+      },
+      "remote": "field",
+      "remote_field": "workplace",
+      "remote_value": "remote",
+      "enabled": true,
+      "note": "Feed público IA/ML sin clave (con rangos salariales y enlaces directos ATS)."
+    },
+    {
       "id": "remoteok",
       "name": "RemoteOK",
       "type": "api",
       "url": "https://remoteok.com/api",
       "skip": 2,
+      "default_limit": 500,
       "fields": {
         "title": "position",
         "company": "company",
         "url": "url",
         "location": "location",
         "posted_date": "date",
-        "skills": "tags"
+        "skills": "tags",
+        "description": "description"
       },
       "remote": "always",
       "enabled": true
@@ -64,13 +166,66 @@
       "type": "api",
       "url": "https://remotive.com/api/remote-jobs?limit={limit}",
       "list_key": "jobs",
+      "default_limit": 500,
       "fields": {
         "title": "title",
         "company": "company_name",
         "url": "url",
         "location": "candidate_required_location",
         "posted_date": "publication_date",
-        "skills": "tags"
+        "skills": "tags",
+        "description": "description"
+      },
+      "remote": "always",
+      "enabled": true
+    },
+    {
+      "id": "arbeitnow",
+      "name": "Arbeitnow (EU / Remoto)",
+      "type": "api",
+      "url": "https://www.arbeitnow.com/api/job-board-api?page={page}",
+      "list_key": "data",
+      "default_limit": 500,
+      "pagination": {
+        "type": "page",
+        "start": 1,
+        "step": 1,
+        "max_pages": 4
+      },
+      "fields": {
+        "title": "title",
+        "company": "company_name",
+        "url": "url",
+        "location": "location",
+        "posted_date": "created_at",
+        "skills": "tags",
+        "description": "description"
+      },
+      "remote": "field",
+      "remote_field": "remote",
+      "enabled": true
+    },
+    {
+      "id": "himalayas",
+      "name": "Himalayas",
+      "type": "api",
+      "url": "https://himalayas.app/jobs/api?limit=20&offset={offset}",
+      "list_key": "jobs",
+      "default_limit": 200,
+      "pagination": {
+        "type": "offset",
+        "start": 0,
+        "step": 20,
+        "max_pages": 8
+      },
+      "fields": {
+        "title": "title",
+        "company": "companyName",
+        "url": "applicationLink",
+        "location": "locationRestrictions",
+        "posted_date": "pubDate",
+        "skills": "categories",
+        "description": "excerpt"
       },
       "remote": "always",
       "enabled": true
@@ -79,76 +234,51 @@
       "id": "jobicy",
       "name": "Jobicy",
       "type": "api",
-      "url": "https://jobicy.com/api/v2/remote-jobs?count={limit}",
+      "url": "https://jobicy.com/api/v2/remote-jobs?count=50",
       "list_key": "jobs",
+      "default_limit": 100,
       "fields": {
         "title": "jobTitle",
         "company": "companyName",
         "url": "url",
         "location": "jobGeo",
         "posted_date": "pubDate",
-        "skills": "jobIndustry"
+        "skills": "jobIndustry",
+        "description": "jobExcerpt"
       },
       "remote": "always",
       "enabled": true
-    },
-    {
-      "id": "himalayas",
-      "name": "Himalayas",
-      "type": "api",
-      "url": "https://himalayas.app/jobs/api?limit={limit}",
-      "list_key": "jobs",
-      "fields": {
-        "title": "title",
-        "company": "companyName",
-        "url": "applicationLink",
-        "location": "locationRestrictions",
-        "posted_date": "pubDate",
-        "skills": "categories"
-      },
-      "remote": "always",
-      "enabled": true
-    },
-    {
-      "id": "arbeitnow",
-      "name": "Arbeitnow",
-      "type": "api",
-      "url": "https://www.arbeitnow.com/api/job-board-api",
-      "list_key": "data",
-      "fields": {
-        "title": "title",
-        "company": "company_name",
-        "url": "url",
-        "location": "location",
-        "posted_date": "created_at",
-        "skills": "tags"
-      },
-      "remote": "field",
-      "remote_field": "remote",
-      "enabled": false
     },
     {
       "id": "workingnomads",
       "name": "Working Nomads",
       "type": "api",
       "url": "https://www.workingnomads.com/api/exposed_jobs/",
+      "default_limit": 150,
       "fields": {
         "title": "title",
         "company": "company_name",
         "url": "url",
         "location": "location",
         "posted_date": "pub_date",
-        "skills": "tags"
+        "skills": "tags",
+        "description": "description"
       },
       "remote": "always",
-      "enabled": true,
-      "note": "Array en la raíz (sin list_key). Feed limitado a ~42 ofertas. pub_date con offset -04:00; el corte YYYY-MM-DD ya lo cubre."
+      "enabled": true
     },
     {
       "id": "landingjobs",
-      "name": "Landing.jobs",
+      "name": "Landing.jobs (EU / Iberia)",
       "type": "api",
-      "url": "https://landing.jobs/api/v1/jobs?page=1",
+      "url": "https://landing.jobs/api/v1/jobs?page={page}",
+      "default_limit": 250,
+      "pagination": {
+        "type": "page",
+        "start": 1,
+        "step": 1,
+        "max_pages": 5
+      },
       "fields": {
         "title": "title",
         "url": "url",
@@ -158,13 +288,32 @@
       "remote": "field",
       "remote_field": "remote",
       "enabled": true,
-      "note": "Sin campo company (el slug va en la URL /at/{empresa}/). NO mapear location: `locations` es lista de dicts {city, country_code} y acabaría stringificada. ~6% remote por página; orden no cronológico; paginación ?page=N."
+      "note": "Paginación ?page=N para capturar ofertas en Europa e Iberia."
     },
     {
-      "id": "weworkremotely",
-      "name": "We Work Remotely",
+      "id": "getonboard",
+      "name": "Get on Board",
+      "type": "api",
+      "url": "https://www.getonbrd.com/api/v0/search/jobs?query={query}",
+      "list_key": "data",
+      "default_limit": 200,
+      "fields": {
+        "title": "attributes.title",
+        "url": "links.public_url",
+        "location": "attributes.countries",
+        "posted_date": "attributes.published_at",
+        "skills": "attributes.desirable"
+      },
+      "remote": "field",
+      "remote_field": "attributes.remote",
+      "enabled": true
+    },
+    {
+      "id": "weworkremotely-devops",
+      "name": "We Work Remotely (DevOps & Sysadmin)",
       "type": "rss",
-      "url": "https://weworkremotely.com/remote-jobs.rss",
+      "url": "https://weworkremotely.com/categories/remote-devops-sysadmin-jobs.rss",
+      "default_limit": 150,
       "fields": {
         "title": "title",
         "url": "link",
@@ -172,13 +321,46 @@
         "location": "location"
       },
       "remote": "always",
-      "enabled": false
+      "enabled": false,
+      "note": "Cubierto por weworkremotely (remote-jobs.rss general)."
+    },
+    {
+      "id": "weworkremotely",
+      "name": "We Work Remotely (General)",
+      "type": "rss",
+      "url": "https://weworkremotely.com/remote-jobs.rss",
+      "default_limit": 150,
+      "fields": {
+        "title": "title",
+        "url": "link",
+        "posted_date": "pubDate",
+        "location": "location"
+      },
+      "remote": "always",
+      "enabled": true
+    },
+    {
+      "id": "weworkremotely-prog",
+      "name": "We Work Remotely (Programming)",
+      "type": "rss",
+      "url": "https://weworkremotely.com/categories/remote-programming-jobs.rss",
+      "default_limit": 150,
+      "fields": {
+        "title": "title",
+        "url": "link",
+        "posted_date": "pubDate",
+        "location": "location"
+      },
+      "remote": "always",
+      "enabled": false,
+      "note": "Cubierto por weworkremotely (remote-jobs.rss general)."
     },
     {
       "id": "hnrss",
-      "name": "Hacker News Jobs (hnrss)",
+      "name": "Hacker News Jobs (Who is Hiring)",
       "type": "rss",
       "url": "https://hnrss.org/jobs",
+      "default_limit": 100,
       "fields": {
         "title": "title",
         "url": "link",
@@ -187,26 +369,73 @@
       "remote": "field",
       "remote_field": "title",
       "remote_value": "remote",
-      "enabled": false,
-      "note": "Feed generalista: no marca remoto, se busca 'remote' en el título (aproximación). Desactivado por defecto; el enlace apunta a la empresa, no a HN."
+      "enabled": true
     },
     {
-      "id": "greenhouse",
-      "name": "Greenhouse (ATS)",
-      "type": "ats",
-      "boards_file": "ats_portals.json",
-      "command": "python tools/ats_scan.py --config {boards_file} --out {out_file}",
-      "list_key": "jobs",
+      "id": "hn-whoishiring",
+      "name": "HN Who is Hiring (Algolia)",
+      "type": "api",
+      "adapter": "hn_whoishiring",
+      "url": "https://hn.algolia.com/api/v1/search_by_date?query={query}&tags=comment",
+      "default_limit": 40,
       "fields": {
         "title": "title",
         "company": "company",
         "url": "url",
         "location": "location",
-        "posted_date": "date"
+        "posted_date": "posted_date",
+        "description": "description"
       },
-      "remote": "location_contains",
-      "remote_value": "remote",
-      "enabled": true
+      "remote": "field",
+      "remote_field": "remote",
+      "enabled": true,
+      "note": "Comentarios directos de Who is Hiring en Hacker News sin API key."
+    },
+    {
+      "id": "github-hiring",
+      "name": "GitHub Hiring Issues",
+      "type": "api",
+      "adapter": "github_hiring",
+      "url": "https://api.github.com/search/issues?q=hiring+{query}",
+      "default_limit": 30,
+      "fields": {
+        "title": "title",
+        "company": "company",
+        "url": "url",
+        "location": "location",
+        "posted_date": "posted_date",
+        "skills": "skills",
+        "description": "description"
+      },
+      "remote": "field",
+      "remote_field": "remote",
+      "enabled": true,
+      "note": "Issues abiertos de contratación tech en GitHub."
+    },
+    {
+      "id": "jobspy-spain",
+      "name": "JobSpy (Indeed España / LinkedIn)",
+      "type": "api",
+      "adapter": "jobspy",
+      "url": "https://es.indeed.com/jobs?q={query}",
+      "country": "Spain",
+      "location": "Spain",
+      "sites": ["indeed"],
+      "hours_old": 72,
+      "default_limit": 25,
+      "fields": {
+        "title": "title",
+        "company": "company",
+        "url": "url",
+        "location": "location",
+        "posted_date": "posted_date",
+        "description": "description",
+        "salary": "salary"
+      },
+      "remote": "field",
+      "remote_field": "remote",
+      "enabled": false,
+      "note": "Opcional si instalas python-jobspy."
     }
   ]
 }

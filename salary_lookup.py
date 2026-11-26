@@ -38,6 +38,8 @@ STRIP_PATTERNS = [
     r"\bivs\b", r"\bamba\b", r"\ba\.m\.b\.a\.?\b",
     r"\(vg\)", r"\(.*?\)",  # (VG) and other parentheticals
     r"\bdanmark\b", r"\bdenmark\b", r"\bscandinavia\b", r"\bnordic\b",
+    r"\bs\.?l\.?u?\.?\b", r"\bs\.?a\.?\b", r"\binc\.?\b", r"\bllc\b", r"\bltd\.?\b", r"\bgmbh\b",
+    r"\bspain\b", r"\bespa[ñn]a\b", r"\biberia\b",
     r"\bgroup\b", r"\bholding\b",
     r",\s*.*$",  # everything after comma (sub-entities)
 ]

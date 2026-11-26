@@ -1,16 +1,22 @@
 """Manual test for playwright_autofill against a local form."""
 
-import http.server, os, sys, threading, time
+import http.server
+import os
+import sys
+import threading
+import time
 from pathlib import Path
 
-# ── Resolve paths ────────────────────────────────────────────────────────
-repo_root = Path(__file__).resolve().parent.parent
-tests_dir = repo_root / "tests"
-form_path = tests_dir / "test_autofill_form.html"
 
-# Create the form HTML if it doesn't exist
-if not form_path.exists():
-    form_path.write_text(r"""<!doctype html>
+def main() -> int:
+    # ── Resolve paths ────────────────────────────────────────────────────────
+    repo_root = Path(__file__).resolve().parent.parent.parent
+    tests_dir = repo_root / "tests"
+    form_path = tests_dir / "test_autofill_form.html"
+
+    # Create the form HTML if it doesn't exist
+    if not form_path.exists():
+        form_path.write_text(r"""<!doctype html>
 <html lang="es">
 <head>
   <meta charset="utf-8">
@@ -49,58 +55,61 @@ if not form_path.exists():
     });
   </script>
 </body>
-</html>""")
-    print(f"Created form HTML at {form_path}")
+</html>""", encoding="utf-8")
+        print(f"Created form HTML at {form_path}")
 
-# ── Start local HTTP server ──────────────────────────────────────────────
-port = 18923
-os.chdir(str(repo_root))
+    # ── Start local HTTP server ──────────────────────────────────────────────
+    port = 18923
+    os.chdir(str(repo_root))
 
-server = http.server.HTTPServer(("localhost", port), http.server.SimpleHTTPRequestHandler)
-thread = threading.Thread(target=server.serve_forever, daemon=True)
-thread.start()
-time.sleep(1)
+    server = http.server.HTTPServer(("localhost", port), http.server.SimpleHTTPRequestHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    time.sleep(1)
 
-form_url = f"http://localhost:{port}/tests/test_autofill_form.html"
-print(f"Form URL: {form_url}")
+    form_url = f"http://localhost:{port}/tests/test_autofill_form.html"
+    print(f"Form URL: {form_url}")
 
-# ── Run autofill ─────────────────────────────────────────────────────────
-from tools.playwright_autofill import autofill_form
-result = autofill_form(form_url)
+    # ── Run autofill ─────────────────────────────────────────────────────────
+    from tools.playwright_autofill import autofill_form
+    result = autofill_form(form_url)
 
-result_text = (
-    f"fields_found: {result['fields_found']}\n"
-    f"fields_filled: {result['fields_filled']}\n"
-    f"screenshot: {result['screenshot']}\n"
-    f"status: {result['status']}\n"
-    f"summary: {result['summary']}"
-)
+    result_text = (
+        f"fields_found: {result['fields_found']}\n"
+        f"fields_filled: {result['fields_filled']}\n"
+        f"screenshot: {result['screenshot']}\n"
+        f"status: {result['status']}\n"
+        f"summary: {result['summary']}"
+    )
 
-print("=" * 60)
-print("AUTOFILL RESULT:")
-print("=" * 60)
-print(result_text)
+    print("=" * 60)
+    print("AUTOFILL RESULT:")
+    print("=" * 60)
+    print(result_text)
 
-# ── Assertions ───────────────────────────────────────────────────────────
-print("\n--- assertions ---")
-print(f"fields_found: {result['fields_found']} (expected > 0)")
-print(f"fields_filled: {result['fields_filled']} (expected > 0)")
+    # ── Assertions ───────────────────────────────────────────────────────────
+    print("\n--- assertions ---")
+    print(f"fields_found: {result['fields_found']} (expected > 0)")
+    print(f"fields_filled: {result['fields_filled']} (expected > 0)")
 
-summary = result.get("summary", "")
-summary_lower = summary.lower()
-print(f"summary contains 'no submit': {'no submit' in summary_lower}")
-print(f"summary contains 'intacto': {'intacto' in summary_lower}")
-print(f"summary contains 'manual': {'manual' in summary_lower}")
+    summary = result.get("summary", "")
+    summary_lower = summary.lower()
+    print(f"summary contains 'no submit': {'no submit' in summary_lower}")
+    print(f"summary contains 'intacto': {'intacto' in summary_lower}")
+    print(f"summary contains 'manual': {'manual' in summary_lower}")
 
-# Exit with appropriate code
-if result["fields_found"] > 0 and result["fields_filled"] > 0:
-    print("\n✓ Test PASSED: Fields found and filled, no submit")
-    exit_code = 0
-else:
-    print("\n✗ Test FAILED: Expected fields to be found and filled")
-    exit_code = 1
+    # Exit with appropriate code
+    if result["fields_found"] > 0 and result["fields_filled"] > 0:
+        print("\n✓ Test PASSED: Fields found and filled, no submit")
+        exit_code = 0
+    else:
+        print("\n✗ Test FAILED: Expected fields to be found and filled")
+        exit_code = 1
 
-# ── Stop server ──────────────────────────────────────────────────────────
-server.shutdown()
+    # ── Stop server ──────────────────────────────────────────────────────────
+    server.shutdown()
+    return exit_code
 
-sys.exit(exit_code)
+
+if __name__ == "__main__":
+    sys.exit(main())

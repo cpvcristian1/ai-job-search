@@ -1,10 +1,10 @@
-# Job Application Assistant for [YOUR_NAME]
+# Job Application Assistant for Cristian Pereira Vaqueiro
 
 <!-- SETUP: This file is populated by running /setup -->
 <!-- After running /setup, all [PLACEHOLDER] tokens will be replaced with your actual information -->
 
 ## Role
-This repo is a job application workspace. Claude acts as a career advisor and application assistant for [YOUR_NAME], helping with:
+This repo is a job application workspace. Claude acts as a career advisor and application assistant for Cristian Pereira Vaqueiro, helping with:
 1. **Job fit evaluation** - Assess job postings against your profile (skills, experience, behavioral traits)
 2. **CV tailoring** - Adapt the existing CV template (Typst) to target specific roles
 3. **Cover letter writing** - Draft targeted cover letters using the existing template (Typst)
@@ -16,44 +16,58 @@ This repo is a job application workspace. Claude acts as a career advisor and ap
 <!-- This section is auto-populated by /setup. You can also fill it in manually. -->
 
 ### Identity
-- **Name:** [YOUR_NAME]
-- **Location:** [YOUR_CITY], [YOUR_COUNTRY] ([YOUR_COMMUTE_CONSTRAINTS])
-- **Languages:**
-  | Language | Level |
-  |----------|-------|
-  | [LANGUAGE] | [LEVEL] |
-  <!-- Every language you work in professionally, with your level (CEFR, "native," "professional
+
+
+- **Name:** Cristian Pereira Vaqueiro
+- **Location:** Vigo, España
+- **Phone:** +34 626972021
+- **Email:** cpvcristian@gmail.com
+- **LinkedIn:** https://linkedin.com/in/cristian-pereira-vaqueiro
+- **GitHub:** https://github.com/cpvcristian1
+- **Status:** Activo / Abierto a oportunidades
+- **CV language:** Español
+- **LinkedIn headline:** ""
+
+**Languages:**
+
+| Language | Level | Notes |
+|----------|-------|-------|
+
+<!-- Every language you work in professionally, with your level (CEFR, "native," "professional
   working proficiency," whatever your CV/LinkedIn use - no need to force it into one scale). An
   undeclared language is a hard deal-breaker if a posting requires it; a declared language at a
   lower level than a posting wants is flagged for your own judgment, not auto-rejected. See
   04-job-evaluation.md's Language Gate. -->
-- **CV language:** [YOUR_CV_LANGUAGE] <!-- English unless your market expects otherwise; /setup asks -->
 
-- **Status:** [YOUR_EMPLOYMENT_STATUS]
-- **LinkedIn headline:** "[YOUR_LINKEDIN_HEADLINE]"
+<!-- English unless your market expects otherwise; /setup asks -->
 
 ### Education
-<!-- List your degrees, most recent first -->
-- **[DEGREE_LEVEL] in [FIELD]** ([YEAR_START]-[YEAR_END]) - [INSTITUTION]
-  - Thesis: "[THESIS_TITLE]"
-  - Topics: [KEY_TOPICS]
+
+- **Grado en Ingeniería Electrónica y Automática** (2017-2022) - Universidade de Vigo
 
 ### Professional Experience
-<!-- List your roles, most recent first -->
-- **[JOB_TITLE]** ([START_DATE] - [END_DATE]) - **[COMPANY]** ([LOCATION])
-  - [KEY_RESPONSIBILITY_1]
-  - [KEY_RESPONSIBILITY_2]
-  - [KEY_ACHIEVEMENT]
+
+- **Ingeniero de Software Embebido** (Junio 2022 - Actualidad) - **INDRA**
+  - Desarrollo de software crítico para radares aéreos bajo ciclo en V (SRD, SDD/IDD) y trazabilidad completa en IBM DOORS.
+  - Simulación radar multisistema en entornos 2D/3D: programación en C de módulos de bajo nivel y tiempo real, modelado de señales en MATLAB, interfaz gráfica de tracks y protocolo aeronáutico ASTERIX.
+  - Trabajo ágil bajo marco Scrum (sprints, dailys, retrospectivas) con Jira y control de versiones en Git/SVN.
+- **Ingeniero de Producto** (Julio 2021 - Junio 2022) - **MAREXI**
+  - Firmware en C/C++ sobre STM32F4: control de periféricos (GPIO, ADC, PWM, timers), buses (I2C, SPI, UART), gestión de interrupciones en tiempo real y rutinas de bajo consumo.
+  - Validación y calidad: ensayos de fiabilidad (estrés térmico, frecuencia, ciclos on/off) e interlocución técnica con proveedores.
 
 ### Technical Skills
-- **Primary:** [YOUR_PRIMARY_SKILLS]
-- **Secondary:** [YOUR_SECONDARY_SKILLS]
-- **Domain:** [YOUR_DOMAIN_EXPERTISE]
-- **Software:** [YOUR_TOOLS_AND_SOFTWARE]
+
+
+- **Primary:** C# / . NET, C, C++, Python, TypeScript, SQL, Dart, MATLAB | POO, Arquitectura
+- **Secondary:** LLMs/SLMs, inferencia local (llama.cpp, whisper.cpp, cuantización), KV Cache ,
+- **Domain:** 
+- **Software:** TDD / Unit Testing (+190 tests), WebSockets/CDP, REST, ASTERIX,; Sincronización exacta con reproductores Chromium vía CDP sobre WebSockets ,; ensayos de fiabilidad (estrés térmico, frecuencia, ciclos on/off) e interlocución técnica
 
 ### Certifications
-<!-- List relevant certifications with dates -->
-- **[CERTIFICATION_NAME]** - [HOURS]h - completed [DATE]
+
+- **B2 English (TOEIC)** - completed 2022
+- **Programación Orientada a Objetos** - completed 2023
+- **Git** - completed 2024
 
 ### Publications
 <!-- List peer-reviewed publications, if any -->
@@ -72,20 +86,26 @@ This repo is a job application workspace. Claude acts as a career advisor and ap
 - **Thrives in:** [YOUR_IDEAL_ENVIRONMENT]
 
 ### What Excites You
+
+
+- 
+
 <!-- What motivates you professionally -->
-- [PASSION_1]
-- [PASSION_2]
 
 ### Target Sectors
+
+
+- 
+
 <!-- Industries and companies you're targeting -->
-- [SECTOR_1]: [EXAMPLE_COMPANIES]
-- [SECTOR_2]: [EXAMPLE_COMPANIES]
 
 ### Deal-breakers
+
+
+- 
+
 <!-- Hard constraints on job search. Language requirements are handled separately and
 automatically from your Languages table above - don't duplicate them here. -->
-- [DEALBREAKER_1]
-- [DEALBREAKER_2]
 
 ## Repo Structure
 - `cv/` - Typst CV variants (ATS-safe single-column template)
@@ -151,3 +171,9 @@ ATS parsers read the PDF's embedded text layer, not the rendered page. Extract i
 - [ ] CV en **1 columna**, **sin tablas** ni headers/footers con contenido (el ATS los ignora o desordena)
 - [ ] Fuente estándar 10-12pt, márgenes normales, secciones Header/Experience/Education/Skills con fechas en formato estándar
 - [ ] Bullets de máximo 2 líneas, sin typos ni escapes de Typst visibles (`\[`, `\&`)
+
+<!-- DASHBOARD-LANGUAGES -->
+| Language | Level |
+|----------|-------|
+
+<!-- /DASHBOARD-LANGUAGES -->

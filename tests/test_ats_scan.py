@@ -128,6 +128,11 @@ class TestConfig(unittest.TestCase):
         boards = ats.load_config(path)
         self.assertEqual(boards, [{"company": "Acme", "token": "abc123", "note": ""}])
 
+    def test_loads_boards_preserves_provider(self):
+        path = self._write({"boards": [{"company": "OpenAI", "token": "openai", "provider": "Ashby"}]})
+        boards = ats.load_config(path)
+        self.assertEqual(boards, [{"company": "OpenAI", "token": "openai", "note": "", "provider": "ashby"}])
+
     def test_missing_file_exits(self):
         with self.assertRaises(SystemExit):
             ats.load_config("no/such/config.json")
@@ -291,12 +296,12 @@ class TestScanAll(unittest.TestCase):
         self.assertEqual(len(jobs), 1)
 
     def test_unknown_provider_is_a_failure_not_a_crash(self):
-        jobs, failures = ats.scan_all([{"company": "X", "token": "t", "provider": "workday"}], delay=0)
+        jobs, failures = ats.scan_all([{"company": "X", "token": "t", "provider": "unknown_ats"}], delay=0)
         self.assertEqual(jobs, [])
         self.assertIn("unknown provider", failures[0]["error"])
 
     def test_unknown_provider_error_lists_implemented_providers(self):
-        _, failures = ats.scan_all([{"company": "X", "token": "t", "provider": "workday"}], delay=0)
+        _, failures = ats.scan_all([{"company": "X", "token": "t", "provider": "unknown_ats"}], delay=0)
         self.assertIn("greenhouse", failures[0]["error"])
         self.assertIn("ashby", failures[0]["error"])
         self.assertIn("lever", failures[0]["error"])
@@ -622,6 +627,70 @@ class TestValidateGreenhouseToken(unittest.TestCase):
 
     def test_accepts_valid_token(self):
         ats._validate_greenhouse_token("abc123_-XYZ")
+
+
+class TestExtendedAtsProviders(unittest.TestCase):
+    def test_smartrecruiters_parse(self):
+        payload = {
+            "content": [{
+                "id": "sr1",
+                "name": "AI Engineer",
+                "releasedDate": "2026-11-01T10:00:00Z",
+                "location": {"city": "Madrid", "country": "es", "remote": True},
+            }]
+        }
+        with mock.patch.object(ats, "fetch_json", return_value=(payload, None)):
+            jobs, err = ats.scan_smartrecruiters({"company": "Acme", "token": "acme"})
+        self.assertIsNone(err)
+        self.assertEqual(jobs[0]["source"], "smartrecruiters")
+        self.assertIn("(remote)", jobs[0]["location"])
+
+    def test_workable_parse(self):
+        payload = {
+            "results": [{
+                "shortcode": "ABC123",
+                "title": "Python Dev",
+                "published": "2026-11-02T00:00:00Z",
+                "remote": True,
+                "location": {"city": "Vigo", "country": "Spain"},
+            }]
+        }
+        with mock.patch.object(ats, "post_json", return_value=(payload, None)):
+            jobs, err = ats.scan_workable({"company": "Acme", "token": "acme"})
+        self.assertIsNone(err)
+        self.assertEqual(jobs[0]["source"], "workable")
+        self.assertIn("/j/ABC123/", jobs[0]["url"])
+
+    def test_teamtailor_rss_parse(self):
+        rss = """<?xml version="1.0"?><rss><channel><item>
+            <title>Backend Engineer</title>
+            <link>https://acme.teamtailor.com/jobs/1</link>
+            <pubDate>Tue, 10 Nov 2026 09:00:00 GMT</pubDate>
+            <location>Barcelona</location>
+            <remoteStatus>fully</remoteStatus>
+        </item></channel></rss>"""
+        with mock.patch.object(ats, "fetch_text", return_value=(rss, None)):
+            jobs, err = ats.scan_teamtailor({"company": "Acme", "token": "acme"})
+        self.assertIsNone(err)
+        self.assertEqual(jobs[0]["source"], "teamtailor")
+        self.assertEqual(jobs[0]["date"], "2026-11-10")
+
+    def test_recruitee_parse(self):
+        payload = {
+            "offers": [{
+                "id": 99,
+                "title": "Data Engineer",
+                "careers_url": "https://acme.recruitee.com/o/data-engineer",
+                "created_at": "2026-11-05 12:00:00 UTC",
+                "location": "Valencia",
+                "remote": False,
+            }]
+        }
+        with mock.patch.object(ats, "fetch_json", return_value=(payload, None)):
+            jobs, err = ats.scan_recruitee({"company": "Acme", "token": "acme"})
+        self.assertIsNone(err)
+        self.assertEqual(jobs[0]["source"], "recruitee")
+        self.assertEqual(jobs[0]["date"], "2026-11-05")
 
 
 if __name__ == "__main__":

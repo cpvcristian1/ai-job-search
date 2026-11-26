@@ -1,0 +1,2708 @@
+/**
+ * slides-app.js — Interfaz móvil guiada estilo presentación PowerPoint (7 diapositivas)
+ * Personalidad: Easont Liquid Glass | Iconos: EasontIcons SVG | Mapa: AutoJobMap (Leaflet/altse)
+ */
+(function () {
+  const I = window.EasontIcons;
+
+  const SLIDE_META = {
+    1: { step: 1, total: 7, title: 'Tu perfil' },
+    2: { step: 2, total: 7, title: 'Qué quieres hacer hoy' },
+    3: { step: 3, total: 7, title: 'Explorar ofertas' },
+    4: { step: 4, total: 7, title: '¿Encaja contigo?' },
+    5: { step: 5, total: 7, title: 'Tu currículum listo' },
+    6: { step: 6, total: 7, title: 'Enviar candidatura' },
+    7: { step: 7, total: 7, title: 'Practicar entrevista' },
+    8: { step: 3, total: 5, title: 'Escribir a empresas' },
+  };
+
+  const TEMPLATES = [
+    { id: 'modern', label: 'Moderno', note: 'Limpio con acento azul' },
+    { id: 'standard', label: 'Clásico', note: 'Estilo corporativo' },
+    { id: 'compact_jake', label: 'Compacto', note: 'Todo en 1 página' },
+    { id: 'harvard', label: 'Académico', note: 'Prioriza formación' },
+  ];
+
+  function loadDismissedKeys() {
+    try {
+      const raw = JSON.parse(localStorage.getItem('autojob_dismissed_offers') || '[]');
+      return Array.isArray(raw) ? raw.map(String).filter(Boolean) : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  const state = {
+    booting: true,
+    slide: localStorage.getItem('autojob_has_profile') === '1' ? 2 : 1,
+    hasProfile: localStorage.getItem('autojob_has_profile') === '1',
+    profile: {},
+    masterResume: {},
+    uploadingCv: false,
+    stories: [],
+    storiesOpen: false,
+    storiesSaving: false,
+
+    // Slide 3 (Mapa / Lista)
+    browseMode: 'map', // 'map' | 'list'
+    filterSpain: false,
+    filterRemote: false,
+    hideNoise: false,
+    searchQuery: '',
+    mapLoading: false,
+    mapError: '',
+    mapClusters: [],
+    mapTotalOffers: 0,
+    remoteCount: 0,
+    mapStatusText: '',
+    listOffers: [],
+    listVisibleCount: 25,
+    dismissedKeys: new Set(loadDismissedKeys()),
+    sheetOpen: false,
+    sheetMode: 'zone', // 'zone' | 'favorites'
+    sheetTitle: '',
+    sheetOffers: [],
+    sheetLoading: false,
+    favorites: [],
+    favoriteKeys: new Set(),
+    savedSearches: [],
+    checkingFavLinks: false,
+
+    // Slide 4 (Match)
+    selectedOffer: null,
+    inspectQueue: [],
+    inspectIndex: -1,
+    describeLoading: false,
+    describeData: null,
+    descExpanded: false,
+    confirmedSkills: new Set(),
+
+    // Slide 5 (CV)
+    tailorLoading: false,
+    tailorError: '',
+    tailorResult: null,
+    templateId: 'modern',
+    maskContact: false,
+
+    // Slide 6 (Apply)
+    pitchText: '',
+    pitchLoading: false,
+
+    // Slide 7 (Interview)
+    interviewLoading: false,
+    interviewSlug: '',
+    interviewQuestions: [],
+    interviewIdx: 0,
+    interviewAnswer: '',
+    interviewEval: null,
+    interviewEvalLoading: false,
+    recordingVoice: false,
+
+    // Slide 8 (Mercado Oculto)
+    hmRole: 'Software / AI Engineer',
+    hmCity: 'Madrid',
+    hmPreviewLoading: false,
+    hmCompanies: [],
+    hmCampaign: null,
+
+    // Ajustes Drawer
+    drawerOpen: false,
+    trackerRows: [],
+    aiStatus: null,
+    syncStatus: null,
+    portalDoctor: null,
+    doctorOpen: false,
+    healthOk: false,
+    healthText: 'Comprobando conexión...',
+    serverPromptNeeded: false,
+  };
+
+  const journey = (window.AutoJobJourney && window.AutoJobJourney.createEngine)
+    ? window.AutoJobJourney.createEngine()
+    : null;
+
+  // --- Helpers de red y seguridad ---
+  function esc(str) {
+    return String(str == null ? '' : str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function formatSalary(val) {
+    if (!val) return '';
+    if (typeof val === 'string') {
+      const s = val.trim();
+      if (!s || (s.startsWith('{') && s.endsWith('}'))) return '';
+      return s;
+    }
+    if (typeof val === 'number' && val > 0) {
+      return Math.round(val).toLocaleString('es-ES') + ' €';
+    }
+    if (typeof val !== 'object') return '';
+    const fmt = (n) => {
+      const num = Number(n);
+      return num > 0 ? Math.round(num).toLocaleString('es-ES') : '';
+    };
+    const curRaw = String(val.currency || 'EUR').trim().toUpperCase();
+    const sym = (curRaw === 'EUR' || curRaw === '€' || !curRaw) ? '€' : curRaw;
+    const p25 = fmt(val.p25_eur);
+    const p75 = fmt(val.p75_eur);
+    const med = fmt(val.median_eur || val.median);
+    if (p25 && p75) {
+      return p25 + ' - ' + p75 + ' €/año' + (med ? ' (mediana ' + med + ' €)' : '');
+    }
+    if (med) return '~' + med + ' €/año';
+    const smin = fmt(val.min || val.salary_min);
+    const smax = fmt(val.max || val.salary_max);
+    if (smin && smax) return smin + ' - ' + smax + ' ' + sym;
+    if (smin) return 'Desde ' + smin + ' ' + sym;
+    if (smax) return 'Hasta ' + smax + ' ' + sym;
+    return '';
+  }
+
+  function safeUrl(raw) {
+    const u = String(raw || '').trim();
+    if (!u) return '';
+    try {
+      const parsed = new URL(u, window.location.href);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        return parsed.href;
+      }
+    } catch (_) {}
+    return '';
+  }
+
+  function getServerUrl() {
+    return localStorage.getItem('autojob_server_url') || '';
+  }
+
+  function buildUrl(path) {
+    const base = getServerUrl();
+    if (window.MobileConfig && window.MobileConfig.apiUrl) {
+      return window.MobileConfig.apiUrl(base, path);
+    }
+    return base ? base.replace(/\/+$/, '') + path : path;
+  }
+
+  async function fetchWithTimeout(url, opts, timeoutMs) {
+    const ms = timeoutMs || 15000;
+    const hasAbort = typeof AbortController !== 'undefined';
+    const ctrl = hasAbort ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), ms) : null;
+    try {
+      const fetchOpts = ctrl ? Object.assign({}, opts || {}, { signal: ctrl.signal }) : (opts || {});
+      return await fetch(url, fetchOpts);
+    } catch (err) {
+      const lowMsg = String((err && err.message) || '').toLowerCase();
+      if (err && (err.name === 'AbortError' || lowMsg.includes('abort'))) {
+        throw new Error('El servidor tardó demasiado en responder. Comprueba que el cable USB o Tailscale sigue conectado.');
+      }
+      if (err && (err.name === 'TypeError' || lowMsg.includes('failed to fetch') || lowMsg.includes('load failed') || lowMsg.includes('networkerror'))) {
+        const target = getServerUrl() || '127.0.0.1:8931';
+        throw new Error('No hay conexión con el servidor del PC (' + target + '). Revisa el cable USB o Ajustes.');
+      }
+      throw err;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  function defaultTimeoutForPath(path) {
+    const p = String(path || '');
+    if (
+      p.startsWith('/api/cv/tailor') ||
+      p.startsWith('/api/upload-cv') ||
+      p.startsWith('/api/interview/') ||
+      p.startsWith('/api/campaigns/create') ||
+      p.startsWith('/api/portals/sync') ||
+      p.startsWith('/api/ai/test') ||
+      p.startsWith('/api/outreach/pitch') ||
+      p.startsWith('/api/ai/generate')
+    ) {
+      return 90000;
+    }
+    if (p.startsWith('/api/cv/render') || p.startsWith('/api/linkedin/inspect')) {
+      return 30000;
+    }
+    return 15000;
+  }
+
+  async function api(path, opts, timeoutMs) {
+    const o = opts || {};
+    const isNative = window.MobileConfig && window.MobileConfig.isCapacitorNative && window.MobileConfig.isCapacitorNative();
+    if (isNative && !getServerUrl()) {
+      throw new Error('Conecta primero el servidor de tu PC en Ajustes.');
+    }
+    const token = localStorage.getItem('autojob_api_token') || '';
+    const headers = Object.assign({}, o.headers || {});
+    if (token && !headers['Authorization']) {
+      headers['Authorization'] = 'Bearer ' + token;
+    }
+    const effectiveTimeout = timeoutMs || defaultTimeoutForPath(path);
+    const res = await fetchWithTimeout(buildUrl(path), Object.assign({}, o, { headers }), effectiveTimeout);
+    const txt = await res.text();
+    let json = null;
+    try { json = txt ? JSON.parse(txt) : {}; } catch (_) {}
+    if (!res.ok) {
+      const msg = (json && (json.error || json.detail)) || txt || ('HTTP ' + res.status);
+      if (String(msg).trim().startsWith('<')) {
+        throw new Error('No hay respuesta del servidor AutoJob. Revisa Ajustes.');
+      }
+      throw new Error(msg);
+    }
+    return json !== null ? json : {};
+  }
+
+  let toastTimer = null;
+  function showToast(msg) {
+    const el = document.getElementById('toastPill');
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+  }
+
+  // --- Navegación entre diapositivas ---
+  function goSlide(n) {
+    closeBottomSheet();
+    if (state.slide === 3 && n !== 3 && window.AutoJobMap) {
+      window.AutoJobMap.destroy();
+    }
+    state.slide = n;
+    render();
+    const stage = document.getElementById('slideStage');
+    if (stage) stage.scrollTop = 0;
+
+    if (n === 3) {
+      if (state.browseMode === 'map') loadMapOffers();
+      else loadListOffers();
+    } else if (n === 5 && !state.tailorResult && !state.tailorLoading) {
+      runTailorForSelectedOffer();
+    } else if (n === 7 && state.interviewQuestions.length === 0 && !state.interviewLoading) {
+      startInterviewSession();
+    }
+  }
+
+  function prevSlide() {
+    if (state.sheetOpen) {
+      closeBottomSheet();
+      return;
+    }
+    if (state.drawerOpen) {
+      closeSettingsDrawer();
+      return;
+    }
+    if (state.slide === 8) { goSlide(2); return; }
+    if (state.slide > 1) goSlide(state.slide - 1);
+  }
+
+  let bootReadyResolve = null;
+  let bootReadyPromise = new Promise((resolve) => { bootReadyResolve = resolve; });
+
+  // --- Carga inicial de perfil, salud y preferencias ---
+  async function bootstrap() {
+    const savedTheme = localStorage.getItem('autojob_theme') || 'light';
+    document.documentElement.setAttribute('data-theme', savedTheme);
+
+    // Render inmediatamente (< 30 ms) para evitar pantalla en blanco mientras se conecta
+    render();
+    initShareListeners();
+
+    const isNative = window.MobileConfig && window.MobileConfig.isCapacitorNative && window.MobileConfig.isCapacitorNative();
+    try {
+      if (isNative && !getServerUrl()) {
+        // Auto-probe USB adb reverse 127.0.0.1:8931 with short 3.5s timeout
+        try {
+          const probe = await fetchWithTimeout('http://127.0.0.1:8931/api/health', {}, 3500);
+          if (probe.ok) {
+            localStorage.setItem('autojob_server_url', 'http://127.0.0.1:8931');
+          }
+        } catch (_) {}
+      }
+
+      try {
+        const h = await api('/api/health', {}, 3500);
+        state.healthOk = Boolean(h && h.ok);
+        state.healthText = state.healthOk ? 'Conectado al servidor' : 'Sin conexión';
+        state.serverPromptNeeded = false;
+      } catch (e) {
+        state.healthOk = false;
+        state.healthText = e.message;
+        state.serverPromptNeeded = isNative && !getServerUrl();
+      }
+
+      if (state.healthOk) {
+        try {
+          const [profRes, cvRes] = await Promise.all([
+            api('/api/profile', {}, 6000),
+            api('/api/cv/master', {}, 6000).catch(() => ({ resume: {} })),
+          ]);
+          state.profile = (profRes && profRes.profile) || {};
+          const gateReady = Boolean(profRes && profRes.gate && profRes.gate.ready);
+          state.masterResume = (cvRes && cvRes.resume) || {};
+          state.stories = Array.isArray(state.masterResume.stories) ? state.masterResume.stories : [];
+          const contactName = (state.masterResume.contact && state.masterResume.contact.name) || state.profile.name || '';
+          const hasRealName = Boolean(contactName && !String(contactName).includes('[YOUR_'));
+          state.hasProfile = gateReady || hasRealName;
+          localStorage.setItem('autojob_has_profile', state.hasProfile ? '1' : '0');
+          if (state.hasProfile && state.slide === 1) {
+            state.slide = 2; // Con CV cargado abre en Portada de 3 caminos
+          }
+        } catch (_) {}
+        api('/api/preferences/dealbreakers', {}, 4000)
+          .then(d => { if (d && d.dealbreakers) state.dealbreakers = d.dealbreakers; })
+          .catch(() => {});
+        api('/api/saved-searches', {}, 4000)
+          .then(d => { if (d && Array.isArray(d.searches)) state.savedSearches = d.searches; })
+          .catch(() => {});
+        api('/api/favorites', {}, 4000)
+          .then(d => {
+            if (d && Array.isArray(d.favorites)) {
+              setFavoritesState(d.favorites);
+            }
+          })
+          .catch(() => {
+            try {
+              const cached = JSON.parse(localStorage.getItem('autojob_favorites') || '[]');
+              if (Array.isArray(cached) && cached.length) setFavoritesState(cached);
+            } catch (_) {}
+          });
+        prefetchMapClusters();
+      }
+    } finally {
+      state.booting = false;
+      if (bootReadyResolve) {
+        bootReadyResolve();
+        bootReadyResolve = null;
+      }
+      render();
+    }
+  }
+
+  async function prefetchMapClusters() {
+    if (state.mapClusters && state.mapClusters.length) return;
+    try {
+      const data = await api('/api/offers/map?compact=1&limit=0&sort=best_match', {}, 15000);
+      const clusters = Array.isArray(data && data.clusters) ? data.clusters : [];
+      if (clusters.length) {
+        state.mapClusters = clusters;
+        state.mapTotalOffers = Number((data && data.total_offers) || 0);
+        state.remoteCount = clusters.reduce((acc, c) => acc + Number(c.remote_count || 0), 0);
+        if (state.slide === 3 && state.browseMode === 'map') {
+          renderSlide3MapRegion();
+        }
+      }
+    } catch (_) {}
+  }
+
+  // --- Subida de CV ---
+  async function uploadPdfFile(file) {
+    if (!file) return;
+    if (typeof file.size === 'number' && file.size > 12 * 1024 * 1024) {
+      showToast('El PDF supera 12 MB. Usa un archivo más ligero.');
+      return;
+    }
+    state.uploadingCv = true;
+    render();
+    try {
+      const b64 = await new Promise((resolve, reject) => {
+        const r = new FileReader();
+        r.onload = () => {
+          const s = String(r.result || '');
+          const idx = s.indexOf(',');
+          resolve(idx >= 0 ? s.slice(idx + 1) : s);
+        };
+        r.onerror = () => reject(new Error('No se pudo leer el PDF.'));
+        r.readAsDataURL(file);
+      });
+      const res = await api('/api/upload-cv', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          filename: file.name || 'cv.pdf',
+          data_b64: b64,
+          overwrite: true,
+          local_only: true,
+        }),
+      });
+      if (res && res.saved) {
+        const [profRes, cvRes] = await Promise.all([
+          api('/api/profile').catch(() => ({})),
+          api('/api/cv/master').catch(() => ({})),
+        ]);
+        state.profile = (profRes && profRes.profile) || state.profile;
+        state.masterResume = (cvRes && cvRes.resume) || state.masterResume;
+        state.hasProfile = true;
+        localStorage.setItem('autojob_has_profile', '1');
+        showToast('Currículum guardado correctamente');
+        goSlide(2);
+      }
+    } catch (e) {
+      showToast('Error al subir CV: ' + e.message);
+    } finally {
+      state.uploadingCv = false;
+      render();
+    }
+  }
+
+  // --- Mapa (Slide 3) y Lista ---
+  function parseSearchAndExclude(raw) {
+    const tokens = String(raw || '').trim().split(/\s+/).filter(Boolean);
+    const keep = [];
+    const exclude = [];
+    for (const t of tokens) {
+      if (t.startsWith('-') && t.length > 1) {
+        exclude.push(t.slice(1).toLowerCase());
+      } else {
+        keep.push(t);
+      }
+    }
+    return { q: keep.join(' '), exclude: exclude.join(',') };
+  }
+
+  async function loadMapOffers() {
+    state.mapLoading = true;
+    state.mapError = '';
+    updateMapStatusText(state.mapClusters.length ? 'Actualizando ofertas en el mapa...' : 'Cargando ofertas en el mapa...');
+    await bootReadyPromise;
+    const params = new URLSearchParams();
+    const parsedQ = parseSearchAndExclude(state.searchQuery);
+    if (parsedQ.q) params.set('q', parsedQ.q);
+    if (parsedQ.exclude) params.set('exclude', parsedQ.exclude);
+    if (state.filterSpain) params.set('spain', '1');
+    if (state.filterRemote) params.set('remote', '1');
+    if (state.hideNoise) {
+      params.set('hide_recruiters', '1');
+      params.set('hide_ghosts', '1');
+    }
+    params.set('compact', '1');
+    params.set('limit', '0');
+    params.set('sort', 'best_match');
+
+    try {
+      const data = await api('/api/offers/map?' + params.toString(), {}, 15000);
+      const clusters = Array.isArray(data && data.clusters) ? data.clusters : [];
+      state.mapClusters = clusters;
+      state.mapTotalOffers = Number((data && data.total_offers) || 0);
+      const remCl = clusters.find(c => c.id === 'es-remote' || c.id === 'eu-emea' || c.id === 'global-remote');
+      state.remoteCount = clusters.reduce((acc, c) => acc + Number(c.remote_count || 0), 0) || (remCl ? remCl.count : 0);
+
+      renderSlide3MapRegion();
+    } catch (e) {
+      state.mapError = e.message;
+      updateMapStatusText('Sin conexión al servidor · Toca para reintentar');
+      const retryBtn = document.getElementById('btnRetryMapPill');
+      if (retryBtn) retryBtn.style.display = 'inline-flex';
+    } finally {
+      state.mapLoading = false;
+    }
+  }
+
+  function updateMapStatusText(msg) {
+    state.mapStatusText = msg;
+    const pill = document.getElementById('mapStatusPill');
+    if (pill) pill.textContent = msg;
+  }
+
+  function isFilterChipActive(id) {
+    if (id === 'all') return !state.filterSpain && !state.filterRemote;
+    if (id === 'es') return Boolean(state.filterSpain);
+    if (id === 'remote') return Boolean(state.filterRemote);
+    return false;
+  }
+
+  function syncSlide3FilterChips() {
+    document.querySelectorAll('[data-filter]').forEach(btn => {
+      const active = isFilterChipActive(btn.getAttribute('data-filter'));
+      btn.classList.toggle('chip--active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+    const bNoise = document.getElementById('btnToggleNoise');
+    if (bNoise) {
+      bNoise.classList.toggle('chip--active', Boolean(state.hideNoise));
+      bNoise.setAttribute('aria-pressed', state.hideNoise ? 'true' : 'false');
+    }
+  }
+
+  function renderSlide3MapRegion() {
+    const mapBox = document.getElementById('offersMapBox');
+    if (!mapBox || !window.AutoJobMap) return;
+    window.AutoJobMap.mount(mapBox, {
+      onSelectCluster: function (meta) {
+        openZoneSheet(meta);
+      },
+      onStatus: function (msg) {
+        updateMapStatusText(msg);
+      },
+    });
+    window.AutoJobMap.renderClusters(state.mapClusters, state.mapTotalOffers);
+    window.AutoJobMap.invalidate();
+
+    const remBadge = document.getElementById('floatingRemoteCount');
+    if (remBadge) remBadge.textContent = `Remoto · ${state.remoteCount}`;
+    syncSlide3FilterChips();
+  }
+
+  async function openZoneSheet(meta) {
+    state.sheetMode = 'zone';
+    state.sheetOpen = true;
+    state.sheetLoading = true;
+    const baseCity = (meta.remoteOnly && state.filterSpain) ? 'Remoto en España' : (meta.city || 'Zona');
+    state.sheetTitle = `${baseCity} · ${meta.count || ''} ofertas`;
+    state.sheetOffers = [];
+    renderBottomSheet();
+
+    const params = new URLSearchParams();
+    const parsedQ = parseSearchAndExclude(state.searchQuery);
+    if (parsedQ.q) params.set('q', parsedQ.q);
+    if (parsedQ.exclude) params.set('exclude', parsedQ.exclude);
+    if (state.filterSpain) params.set('spain', '1');
+    if (meta.remoteOnly || state.filterRemote) {
+      params.set('remote', '1');
+    } else if (meta.hubId && (!meta.hubIds || meta.hubIds.length === 1)) {
+      params.set('hub_id', meta.hubId);
+    }
+    if (state.hideNoise) {
+      params.set('hide_recruiters', '1');
+      params.set('hide_ghosts', '1');
+    }
+    params.set('compact', '1');
+    params.set('limit', '40');
+    params.set('sort', 'best_match');
+
+    try {
+      const data = await api('/api/offers/map?' + params.toString());
+      let list = Array.isArray(data && data.offers) ? data.offers : [];
+      if (meta.hubIds && meta.hubIds.length > 1) {
+        const allowed = new Set(meta.hubIds);
+        const sub = list.filter(o => o.geo && allowed.has(o.geo.hub_id));
+        if (sub.length) list = sub;
+      }
+      state.sheetOffers = list.slice(0, 35);
+    } catch (e) {
+      showToast('Error cargando ofertas de zona: ' + e.message);
+    } finally {
+      state.sheetLoading = false;
+      renderBottomSheet();
+    }
+  }
+
+  function closeBottomSheet() {
+    state.sheetOpen = false;
+    const el = document.getElementById('bottomSheet');
+    if (el) el.classList.remove('open');
+  }
+
+  async function loadListOffers() {
+    state.mapLoading = true;
+    render();
+    await bootReadyPromise;
+    const params = new URLSearchParams();
+    const parsedQ = parseSearchAndExclude(state.searchQuery);
+    if (parsedQ.q) params.set('q', parsedQ.q);
+    if (parsedQ.exclude) params.set('exclude', parsedQ.exclude);
+    if (state.filterSpain) params.set('spain', '1');
+    if (state.filterRemote) params.set('remote', '1');
+    if (state.hideNoise) {
+      params.set('hide_recruiters', '1');
+      params.set('hide_ghosts', '1');
+    }
+    params.set('limit', '60');
+    try {
+      const data = await api('/api/offers?' + params.toString());
+      state.listOffers = Array.isArray(data && data.offers) ? data.offers : [];
+    } catch (e) {
+      showToast('Error cargando lista: ' + e.message);
+    } finally {
+      state.mapLoading = false;
+      render();
+    }
+  }
+
+  // --- Favoritos ---
+  function offerFavKey(offer) {
+    if (!offer) return '';
+    return String(offer.key || offer.url || '').trim();
+  }
+
+  function isFavorite(offer) {
+    const k = offerFavKey(offer);
+    return Boolean(k && state.favoriteKeys.has(k));
+  }
+
+  function updateTopbarFavBtn() {
+    const btn = document.getElementById('favoritesBtn');
+    if (!btn) return;
+    const count = state.favorites.length;
+    btn.style.color = count ? 'var(--accent)' : '';
+    btn.setAttribute('aria-label', count ? `Mis favoritos (${count})` : 'Mis favoritos');
+    btn.innerHTML = I.svg(count ? 'heartFilled' : 'heart', '', 20)
+      + (count ? `<span class="icon-btn-badge">${count > 99 ? '99+' : count}</span>` : '');
+  }
+
+  function setFavoritesState(list) {
+    const clean = Array.isArray(list) ? list : [];
+    state.favorites = clean;
+    state.favoriteKeys = new Set(clean.map(offerFavKey).filter(Boolean));
+    try { localStorage.setItem('autojob_favorites', JSON.stringify(clean.slice(0, 60))); } catch (_) {}
+    updateTopbarFavBtn();
+  }
+
+  function persistDismissedKeys() {
+    try {
+      const arr = Array.from(state.dismissedKeys).slice(-500);
+      localStorage.setItem('autojob_dismissed_offers', JSON.stringify(arr));
+    } catch (_) {}
+  }
+
+  function dismissOffer(offer) {
+    const k = offerFavKey(offer);
+    if (!k) return;
+    state.dismissedKeys.add(k);
+    persistDismissedKeys();
+    api('/api/feedback', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ label: 'dismissed', offer }),
+    }).catch(() => {});
+    showToast('Oferta descartada');
+    render();
+  }
+
+  function resetDismissedOffers() {
+    state.dismissedKeys.clear();
+    persistDismissedKeys();
+    showToast('Ofertas descartadas restauradas');
+    render();
+  }
+
+  function getVisibleListOffers() {
+    return (state.listOffers || []).filter(o => {
+      const k = offerFavKey(o);
+      if (!k) return true;
+      return !state.dismissedKeys.has(k) && !state.favoriteKeys.has(k);
+    });
+  }
+
+  async function toggleFavoriteOffer(offer) {
+    const k = offerFavKey(offer);
+    if (!k) {
+      showToast('Esta oferta no tiene identificador para guardar.');
+      return;
+    }
+    try {
+      const res = await api('/api/favorites/toggle', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ key: k, offer }),
+      });
+      if (res && res.ok) {
+        setFavoritesState(res.favorites || []);
+        if (state.sheetOpen && state.sheetMode === 'favorites') {
+          state.sheetOffers = state.favorites.slice();
+          state.sheetTitle = `Mis favoritos · ${state.favorites.length}`;
+        }
+        showToast(res.favorited ? 'Guardada en favoritos' : 'Quitada de favoritos');
+        render();
+        if (state.sheetOpen) renderBottomSheet();
+        if (state.drawerOpen) renderDrawer();
+      }
+    } catch (e) {
+      showToast('No pude actualizar favoritos: ' + e.message);
+    }
+  }
+
+  function openFavoritesSheet() {
+    state.sheetMode = 'favorites';
+    state.sheetOpen = true;
+    state.sheetLoading = false;
+    state.sheetOffers = state.favorites.slice();
+    state.sheetTitle = `Mis favoritos · ${state.favorites.length}`;
+    renderBottomSheet();
+  }
+
+  async function checkFavoriteLinksNow() {
+    if (!state.favorites.length || state.checkingFavLinks) return;
+    state.checkingFavLinks = true;
+    renderBottomSheet();
+    try {
+      const res = await api('/api/favorites/check', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }, 45000);
+      if (res && Array.isArray(res.favorites)) {
+        setFavoritesState(res.favorites);
+        state.sheetOffers = state.favorites.slice();
+        showToast(`Enlaces revisados: ${res.live || 0} activas, ${res.closed || 0} caducadas`);
+      }
+    } catch (e) {
+      showToast('No pude comprobar enlaces: ' + e.message);
+    } finally {
+      state.checkingFavLinks = false;
+      renderBottomSheet();
+    }
+  }
+
+  async function pruneClosedFavoritesNow() {
+    try {
+      const res = await api('/api/favorites/prune', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      if (res && Array.isArray(res.favorites)) {
+        setFavoritesState(res.favorites);
+        state.sheetOffers = state.favorites.slice();
+        state.sheetTitle = `Mis favoritos · ${state.favorites.length}`;
+        showToast(`Eliminadas ${res.removed || 0} ofertas caducadas`);
+        renderBottomSheet();
+      }
+    } catch (e) {
+      showToast('Error limpiando caducadas: ' + e.message);
+    }
+  }
+
+  async function saveCurrentSearchPreset() {
+    const qVal = state.searchQuery.trim();
+    const parts = [];
+    if (qVal) parts.push(qVal);
+    if (state.filterSpain) parts.push('España');
+    if (state.filterRemote) parts.push('Remoto');
+    if (state.hideNoise) parts.push('Directo');
+    if (!parts.length) {
+      showToast('Escribe una búsqueda o activa un filtro primero.');
+      return;
+    }
+    const name = parts.join(' · ').slice(0, 42);
+    const payloadStr = JSON.stringify({
+      q: qVal,
+      spain: Boolean(state.filterSpain),
+      remote: Boolean(state.filterRemote),
+      hideNoise: Boolean(state.hideNoise),
+    });
+    try {
+      const res = await api('/api/saved-searches', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, query: payloadStr }),
+      });
+      if (res && res.search) {
+        state.savedSearches = state.savedSearches.concat([res.search]);
+        showToast('Búsqueda guardada: ' + name);
+        render();
+      }
+    } catch (e) {
+      showToast(e.message);
+    }
+  }
+
+  function applySavedSearchPreset(entry) {
+    if (!entry) return;
+    let parsed = null;
+    try {
+      if (String(entry.query || '').trim().startsWith('{')) parsed = JSON.parse(entry.query);
+    } catch (_) {}
+    if (parsed && typeof parsed === 'object') {
+      state.searchQuery = String(parsed.q || '');
+      state.filterSpain = Boolean(parsed.spain);
+      state.filterRemote = Boolean(parsed.remote);
+      state.hideNoise = Boolean(parsed.hideNoise);
+    } else {
+      state.searchQuery = String(entry.query || '');
+    }
+    render();
+    if (state.browseMode === 'map') loadMapOffers();
+    else loadListOffers();
+  }
+
+  async function deleteSavedSearchPreset(id) {
+    try {
+      await api('/api/saved-searches/delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id }),
+      });
+      state.savedSearches = state.savedSearches.filter(s => s.id !== id);
+      render();
+    } catch (e) {
+      showToast('Error borrando búsqueda: ' + e.message);
+    }
+  }
+
+  // --- Selección de oferta y Slide 4 (Match) ---
+  async function selectOfferAndInspect(offer, queue, idx) {
+    closeBottomSheet();
+    if (Array.isArray(queue) && queue.length) {
+      state.inspectQueue = queue;
+      state.inspectIndex = typeof idx === 'number' ? idx : queue.indexOf(offer);
+    } else {
+      state.inspectQueue = [];
+      state.inspectIndex = -1;
+    }
+    state.selectedOffer = offer;
+    state.confirmedSkills = new Set();
+    state.describeData = null;
+    state.descExpanded = false;
+    state.tailorResult = null;
+    state.tailorError = '';
+    state.interviewQuestions = [];
+    state.interviewEval = null;
+    state.describeLoading = true;
+    goSlide(4);
+
+    try {
+      if (offer.key) {
+        const desc = await api('/api/offers/describe?key=' + encodeURIComponent(offer.key));
+        if (desc && desc.ok) {
+          state.describeData = desc;
+          if (desc.offer) state.selectedOffer = Object.assign({}, offer, desc.offer);
+        }
+      }
+    } catch (_) {
+      // Fall back gracefully to offer metadata already in memory
+    } finally {
+      state.describeLoading = false;
+      render();
+    }
+  }
+
+  async function inspectLinkedInInput(rawText) {
+    const clean = String(rawText || '').trim();
+    if (!clean) {
+      showToast('Pega primero el enlace o texto de la oferta');
+      return;
+    }
+    state.describeLoading = true;
+    state.selectedOffer = { title: 'Analizando oferta...', company: '', url: clean };
+    state.confirmedSkills = new Set();
+    state.descExpanded = false;
+    state.tailorResult = null;
+    goSlide(4);
+
+    try {
+      const res = await api('/api/linkedin/inspect', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url_or_text: clean }),
+      });
+      if (res && res.job) {
+        state.selectedOffer = res.job;
+        state.describeData = {
+          ok: true,
+          offer: res.job,
+          keyword_scan: res.job.keyword_scan || null,
+          classification: res.job.classification || null,
+          company_intel: res.job.company_intel || null,
+        };
+        if (journey) {
+          journey.startJourney('linkedin_share', { offer: res.job }, 1);
+        }
+      }
+    } catch (e) {
+      showToast('No se pudo leer el enlace: ' + e.message);
+      goSlide(2);
+    } finally {
+      state.describeLoading = false;
+      render();
+    }
+  }
+
+  // --- Slide 5: Adaptar CV y compilar PDF ---
+  async function runTailorForSelectedOffer(fallbackRenderOnly) {
+    if (!state.selectedOffer) return;
+    state.tailorLoading = true;
+    state.tailorError = '';
+    render();
+
+    const confirmed = Array.from(state.confirmedSkills);
+    const ks = (state.describeData && state.describeData.keyword_scan) || {};
+    const gapAll = Array.isArray(ks.gap_skills) ? ks.gap_skills : (state.selectedOffer.gap_skills || []);
+    const forbidden = gapAll.filter(s => !state.confirmedSkills.has(s));
+
+    try {
+      let res;
+      if (fallbackRenderOnly) {
+        res = await api('/api/cv/render', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            template_id: state.templateId,
+            job_title: state.selectedOffer.title || '',
+            job_description: state.selectedOffer.description || '',
+            mask_contact: state.maskContact,
+          }),
+        });
+      } else {
+        res = await api('/api/cv/tailor', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            job: state.selectedOffer,
+            confirmed_skills: confirmed,
+            forbidden_skills: forbidden,
+            template_id: state.templateId,
+          }),
+        });
+      }
+      state.tailorResult = res;
+      state.pitchText = '';
+    } catch (e) {
+      state.tailorError = e.message;
+    } finally {
+      state.tailorLoading = false;
+      render();
+    }
+  }
+
+  async function switchTemplateAndRender(tid) {
+    state.templateId = tid;
+    state.tailorLoading = true;
+    render();
+    try {
+      const res = await api('/api/cv/render', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          template_id: tid,
+          job_title: (state.selectedOffer && state.selectedOffer.title) || '',
+          job_description: (state.selectedOffer && state.selectedOffer.description) || '',
+          mask_contact: state.maskContact,
+        }),
+      });
+      if (res && res.ok) {
+        state.tailorResult = Object.assign({}, state.tailorResult || {}, res);
+        showToast('Estilo actualizado');
+      }
+    } catch (e) {
+      showToast('Error cambiando estilo: ' + e.message);
+    } finally {
+      state.tailorLoading = false;
+      render();
+    }
+  }
+
+  async function undoTailoredCv() {
+    state.tailorLoading = true;
+    render();
+    try {
+      const res = await api('/api/cv/undo', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ template_id: state.templateId }),
+      });
+      if (res && res.ok) {
+        state.tailorResult = res;
+        showToast('Versión anterior del CV restaurada');
+      }
+    } catch (e) {
+      showToast(e.message);
+    } finally {
+      state.tailorLoading = false;
+      render();
+    }
+  }
+
+  async function saveStoriesFromSlide1() {
+    const tInp = document.getElementById('storyTitleInput');
+    const aInp = document.getElementById('storyActionInput');
+    const mInp = document.getElementById('storyMetricInput');
+    const title = tInp ? tInp.value.trim() : '';
+    const action = aInp ? aInp.value.trim() : '';
+    const metric = mInp ? mInp.value.trim() : '';
+    if (!title && !action) {
+      showToast('Escribe brevemente qué hiciste');
+      return;
+    }
+    state.storiesSaving = true;
+    render();
+    try {
+      const next = [{ id: 'story-1', title: title || 'Logro destacado', challenge: '', action, metric, skills: [] }]
+        .concat((state.stories || []).slice(1));
+      const res = await api('/api/cv/stories', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ stories: next }),
+      });
+      if (res && res.ok) {
+        state.stories = res.stories || next;
+        state.storiesOpen = false;
+        showToast('Logro real guardado para tu CV');
+      }
+    } catch (e) {
+      showToast('Error guardando logro: ' + e.message);
+    } finally {
+      state.storiesSaving = false;
+      render();
+    }
+  }
+
+  async function loadProofOfWorkPitch(copyToClipboard) {
+    if (!state.selectedOffer) return;
+    state.pitchLoading = true;
+    render();
+    try {
+      const res = await api('/api/outreach/pitch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ offer: state.selectedOffer, language: 'es', use_ai: false }),
+      });
+      if (res && res.pitch) {
+        state.pitchText = res.pitch;
+        if (copyToClipboard && navigator.clipboard && navigator.clipboard.writeText) {
+          try {
+            await navigator.clipboard.writeText(res.pitch);
+            showToast('Mensaje corto copiado');
+          } catch (_) {
+            showToast('Mensaje generado');
+          }
+        }
+      }
+    } catch (e) {
+      showToast('No pude generar el mensaje: ' + e.message);
+    } finally {
+      state.pitchLoading = false;
+      render();
+    }
+  }
+
+  // --- Slide 6: Registrar envío ---
+  async function markApplicationSentAndPrepareInterview() {
+    const off = state.selectedOffer || {};
+    if (off.company) {
+      try {
+        await api('/api/tracker/transition', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            company: off.company,
+            role: off.title || 'Puesto',
+            to_status: 'applied',
+            force: true,
+            note: off.url || '',
+            snapshot: {
+              title: off.title || '',
+              url: off.url || '',
+              location: off.hiring_jurisdiction || off.location || '',
+              salary: off.salary || null,
+              description: off.description || '',
+              pdf_relpath: (state.tailorResult && state.tailorResult.pdf_relpath) || '',
+            },
+          }),
+        });
+      } catch (_) {}
+    }
+    showToast('Candidatura y copia guardadas');
+    goSlide(7);
+  }
+
+  // --- Slide 7: Entrevista STAR ---
+  async function startInterviewSession() {
+    const off = state.selectedOffer || { company: 'Empresa', title: 'Puesto' };
+    state.interviewLoading = true;
+    state.interviewEval = null;
+    state.interviewIdx = 0;
+    render();
+    try {
+      const res = await api('/api/interview/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          company: off.company || 'Empresa',
+          role: off.title || 'Puesto',
+          description: off.description || '',
+          skills: off.skills || [],
+          count: 5,
+          language: 'es',
+          use_ai: true,
+        }),
+      });
+      if (res && res.session) {
+        state.interviewSlug = res.slug || res.session.slug || '';
+        state.interviewQuestions = res.session.questions || [];
+      }
+    } catch (e) {
+      showToast('No se pudieron cargar preguntas: ' + e.message);
+    } finally {
+      state.interviewLoading = false;
+      render();
+    }
+  }
+
+  async function evaluateInterviewAnswer() {
+    const q = state.interviewQuestions[state.interviewIdx];
+    const ans = state.interviewAnswer.trim();
+    if (!q || !ans) {
+      showToast('Escribe o dicta primero una respuesta');
+      return;
+    }
+    state.interviewEvalLoading = true;
+    render();
+    try {
+      const res = await api('/api/interview/evaluate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          slug: state.interviewSlug,
+          question_id: q.id || ('q' + (state.interviewIdx + 1)),
+          question: q.question || '',
+          target_keywords: q.target_keywords || [],
+          answer: ans,
+          language: 'es',
+          use_ai: true,
+        }),
+      });
+      if (res && res.evaluation) {
+        state.interviewEval = res.evaluation;
+      }
+    } catch (e) {
+      showToast('Error evaluando respuesta: ' + e.message);
+    } finally {
+      state.interviewEvalLoading = false;
+      render();
+    }
+  }
+
+  function dictateVoice() {
+    const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!Rec) {
+      showToast('Dictado no disponible en este navegador; escribe tu respuesta.');
+      return;
+    }
+    const rec = new Rec();
+    rec.lang = 'es-ES';
+    rec.interimResults = false;
+    state.recordingVoice = true;
+    render();
+    rec.onresult = (ev) => {
+      const spoken = ev.results && ev.results[0] && ev.results[0][0] ? ev.results[0][0].transcript : '';
+      if (spoken) {
+        state.interviewAnswer = (state.interviewAnswer ? state.interviewAnswer + ' ' : '') + spoken;
+      }
+    };
+    rec.onerror = () => {
+      state.recordingVoice = false;
+      render();
+    };
+    rec.onend = () => {
+      state.recordingVoice = false;
+      render();
+    };
+    rec.start();
+  }
+
+  // --- Slide 8: Mercado Oculto (Espontáneas) ---
+  async function previewHiddenMarket() {
+    state.hmPreviewLoading = true;
+    render();
+    try {
+      const res = await api('/api/campaigns/preview-market', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          role_title: state.hmRole,
+          city: state.hmCity,
+          radius_km: 50,
+          language: 'es',
+        }),
+      });
+      state.hmCompanies = (res && res.companies) || [];
+    } catch (e) {
+      showToast('Error buscando empresas: ' + e.message);
+    } finally {
+      state.hmPreviewLoading = false;
+      render();
+    }
+  }
+
+  async function createHiddenMarketDrafts() {
+    state.hmPreviewLoading = true;
+    render();
+    try {
+      const res = await api('/api/campaigns/create', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          role_title: state.hmRole,
+          city: state.hmCity,
+          radius_km: 50,
+          language: 'es',
+          sample_limit: 5,
+          use_ai: true,
+        }),
+      });
+      if (res && res.campaign) {
+        state.hmCampaign = res.campaign;
+        showToast('Borradores listos para revisar');
+      }
+    } catch (e) {
+      showToast('Error creando borradores: ' + e.message);
+    } finally {
+      state.hmPreviewLoading = false;
+      render();
+    }
+  }
+
+  // --- Ajustes Drawer ---
+  async function openSettingsDrawer() {
+    state.drawerOpen = true;
+    renderDrawer();
+    try {
+      const [tr, ai, sy, db, doc] = await Promise.all([
+        api('/api/tracker').catch(() => ({ rows: [] })),
+        api('/api/ai/status').catch(() => null),
+        api('/api/portals/sync-status').catch(() => null),
+        api('/api/preferences/dealbreakers').catch(() => null),
+        api('/api/portals/doctor').catch(() => null),
+      ]);
+      state.trackerRows = (tr && tr.rows) || [];
+      state.aiStatus = ai;
+      state.syncStatus = sy;
+      if (db && db.dealbreakers) state.dealbreakers = db.dealbreakers;
+      if (doc && doc.ok) state.portalDoctor = doc;
+      renderDrawer();
+    } catch (_) {}
+  }
+
+  function closeSettingsDrawer() {
+    state.drawerOpen = false;
+    const ov = document.getElementById('settingsOverlay');
+    if (ov) ov.classList.remove('open');
+  }
+
+  async function saveAiKeyFromDrawer() {
+    const keyInp = document.getElementById('drawerAiKeyInput');
+    const provSel = document.getElementById('drawerAiProvider');
+    const keyVal = keyInp ? keyInp.value.trim() : '';
+    const prov = provSel ? provSel.value : 'nvidia_nim';
+    try {
+      await api('/api/ai/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(Object.assign({ cloud_provider: prov }, keyVal ? { api_key: keyVal } : {})),
+      });
+      const test = await api('/api/ai/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ cloud_provider: prov }),
+      });
+      state.aiStatus = await api('/api/ai/status').catch(() => state.aiStatus);
+      showToast(test && test.ok ? 'IA conectada correctamente' : ('Aviso IA: ' + (test.error || 'revisa tu clave')));
+      renderDrawer();
+    } catch (e) {
+      showToast('Error IA: ' + e.message);
+    }
+  }
+
+  async function triggerPortalSyncNow() {
+    try {
+      await api('/api/portals/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ wait: false }),
+      });
+      showToast('Actualizando ofertas en segundo plano...');
+      state.syncStatus = await api('/api/portals/sync-status').catch(() => state.syncStatus);
+      renderDrawer();
+    } catch (e) {
+      showToast('Error al sincronizar: ' + e.message);
+    }
+  }
+
+  async function saveServerConnection(customUrl) {
+    const inp = document.getElementById('drawerServerUrl');
+    const raw = customUrl != null ? customUrl : (inp ? inp.value.trim() : '');
+    try {
+      const normalized = (window.MobileConfig && window.MobileConfig.normalizeServerUrl)
+        ? window.MobileConfig.normalizeServerUrl(raw)
+        : raw.replace(/\/+$/, '');
+      if (normalized) localStorage.setItem('autojob_server_url', normalized);
+      else localStorage.removeItem('autojob_server_url');
+      await bootstrap();
+      showToast(state.healthOk ? 'Conectado al servidor' : 'No responde el servidor');
+      renderDrawer();
+    } catch (e) {
+      showToast(e.message);
+    }
+  }
+
+  // --- Renderizado principal ---
+  function render() {
+    const meta = SLIDE_META[state.slide] || SLIDE_META[1];
+    document.getElementById('stepTitle').textContent = meta.title;
+    document.getElementById('stepCount').textContent = `Paso ${meta.step} de ${meta.total}`;
+    document.getElementById('progressFill').style.width = `${Math.round((meta.step / meta.total) * 100)}%`;
+
+    const backBtn = document.getElementById('backBtn');
+    backBtn.disabled = state.slide <= 1;
+
+    const stage = document.getElementById('slideStage');
+    const footer = document.getElementById('slideFooterInner');
+    const isWide = state.slide === 3 && state.browseMode === 'map';
+
+    if (state.booting && !state.hasProfile) {
+      stage.innerHTML = `
+        <div class="slide-inner">
+          <div class="glass-card" style="text-align:center; padding: 36px 20px;">
+            ${I.thinkingOrb('searching', 84)}
+            <h1 class="slide-h1" style="margin-top:16px;">Conectando con AutoJob...</h1>
+            <p class="slide-lead">Comprobando el servidor y tu perfil.</p>
+          </div>
+        </div>`;
+      footer.innerHTML = `<button class="btn-soft" style="width:100%" disabled>Iniciando...</button>`;
+      return;
+    }
+
+    if (state.serverPromptNeeded) {
+      stage.innerHTML = renderServerNeededSlide();
+      footer.innerHTML = `<button class="btn-primary" id="btnConnectUsb">${I.svg('wifi', '', 19)} Probar conexión USB (127.0.0.1:8931)</button>`;
+      document.getElementById('btnConnectUsb').onclick = () => saveServerConnection('http://127.0.0.1:8931');
+      const saveBtn = document.getElementById('btnSaveFirstUrl');
+      if (saveBtn) {
+        saveBtn.onclick = () => {
+          const v = document.getElementById('firstServerUrl').value.trim();
+          saveServerConnection(v);
+        };
+      }
+      return;
+    }
+
+    let bodyHtml = '';
+    let footerHtml = '';
+
+    if (state.slide === 1) {
+      ({ bodyHtml, footerHtml } = buildSlide1());
+    } else if (state.slide === 2) {
+      ({ bodyHtml, footerHtml } = buildSlide2());
+    } else if (state.slide === 3) {
+      ({ bodyHtml, footerHtml } = buildSlide3());
+    } else if (state.slide === 4) {
+      ({ bodyHtml, footerHtml } = buildSlide4());
+    } else if (state.slide === 5) {
+      ({ bodyHtml, footerHtml } = buildSlide5());
+    } else if (state.slide === 6) {
+      ({ bodyHtml, footerHtml } = buildSlide6());
+    } else if (state.slide === 7) {
+      ({ bodyHtml, footerHtml } = buildSlide7());
+    } else if (state.slide === 8) {
+      ({ bodyHtml, footerHtml } = buildSlide8HiddenMarket());
+    }
+
+    stage.innerHTML = `<div class="slide-inner${isWide ? ' slide-inner--wide' : ''}">${bodyHtml}</div>`;
+    footer.innerHTML = footerHtml;
+    wireSlideEvents();
+
+    if (state.slide === 3 && state.browseMode === 'map') {
+      renderSlide3MapRegion();
+    }
+    renderBottomSheet();
+  }
+
+  function renderServerNeededSlide() {
+    return `
+      <div class="slide-inner">
+        <div class="glass-card" style="text-align:center; padding: 26px 20px;">
+          <div class="easont-icon-box" style="margin: 0 auto 14px; width: 64px; height: 64px;">${I.svg('wifi', '', 30)}</div>
+          <h1 class="slide-h1">Conecta con tu ordenador</h1>
+          <p class="slide-lead">Si estás con cable USB en pruebas, pulsa el botón de abajo. Si usas Tailscale fuera de casa, pega la dirección HTTPS:</p>
+          <input id="firstServerUrl" type="url" class="field-input" style="margin-top:14px;" placeholder="https://tu-pc.tailnet.ts.net" />
+          <button id="btnSaveFirstUrl" class="btn-soft" style="width:100%; margin-top:10px;">Guardar dirección</button>
+        </div>
+      </div>`;
+  }
+
+  // --- SLIDE 1: TU PERFIL ---
+  function buildSlide1() {
+    if (state.uploadingCv) {
+      return {
+        bodyHtml: `
+          <div class="glass-card" style="text-align:center; padding: 36px 20px;">
+            ${I.thinkingOrb('searching', 88)}
+            <h1 class="slide-h1" style="margin-top:16px;">Leyendo tu currículum...</h1>
+            <p class="slide-lead">Detectando tu experiencia, formación e idiomas.</p>
+          </div>`,
+        footerHtml: `<button class="btn-soft" style="width:100%" disabled>Procesando PDF...</button>`,
+      };
+    }
+
+    if (state.hasProfile) {
+      const name = (state.masterResume.contact && state.masterResume.contact.name) || state.profile.name || 'Candidato';
+      const skills = ((state.masterResume.skills && state.masterResume.skills.core) || []).slice(0, 6);
+      const st0 = (state.stories && state.stories[0]) || {};
+      return {
+        bodyHtml: `
+          <div class="glass-card">
+            <span class="pill-badge pill-badge--ok">${I.svg('check', '', 15)} Perfil listo</span>
+            <h1 class="slide-h1" style="margin-top:12px;">Hola, ${esc(name)}</h1>
+            <p class="slide-lead">Ya tengo tu currículum base guardado. Puedes empezar directamente a buscar empleo o subir un PDF nuevo.</p>
+            ${skills.length ? `<div class="chip-row" style="margin-top:14px;">${skills.map(s => `<span class="chip chip--ok">${esc(s)}</span>`).join('')}</div>` : ''}
+            <div style="display:flex; flex-wrap:wrap; gap:8px; margin-top:16px;">
+              <button id="btnTriggerCvInput" class="btn-soft">${I.svg('upload', '', 18)} Subir otro PDF</button>
+              <button id="btnToggleStories" class="btn-soft">${I.svg('sparkles', '', 18)} ${state.stories.length ? 'Editar logro real' : 'Añadir un logro real'}</button>
+            </div>
+          </div>
+          ${state.storiesOpen ? `
+            <div class="glass-card" style="display:flex; flex-direction:column; gap:10px;">
+              <div style="font-weight:800;">Un logro real que quieras destacar</div>
+              <div class="slide-caption">Se usará al adaptar tu CV y preparar mensajes cortos (cero inventos):</div>
+              <input id="storyTitleInput" type="text" class="field-input" value="${esc(st0.title || '')}" placeholder="Proyecto o problema resuelto..." />
+              <textarea id="storyActionInput" rows="2" class="field-input" style="min-height:72px;" placeholder="Qué hiciste exactamente...">${esc(st0.action || '')}</textarea>
+              <input id="storyMetricInput" type="text" class="field-input" value="${esc(st0.metric || '')}" placeholder="Resultado medible (ej. de 14 s a 90 ms)" />
+              <button id="btnSaveStory" class="btn-primary" style="min-height:46px;" ${state.storiesSaving ? 'disabled' : ''}>Guardar logro</button>
+            </div>` : ''}`,
+        footerHtml: `<button id="btnSlide1Next" class="btn-primary">Empezar a buscar empleo ${I.svg('arrowRight', '', 19)}</button>`,
+      };
+    }
+
+    return {
+      bodyHtml: `
+        <div class="glass-card" style="text-align:center; padding: 28px 20px;">
+          <div class="easont-icon-box" style="margin: 0 auto 14px; width: 64px; height: 64px;">${I.svg('fileText', '', 30)}</div>
+          <h1 class="slide-h1">Sube tu currículum</h1>
+          <p class="slide-lead">Elige tu PDF actual. No tendrás que rellenar formularios largos: leo tu experiencia automáticamente.</p>
+        </div>
+        <div class="glass-card step-item">
+          <div class="easont-icon-box easont-icon-box--ok" style="width:44px;height:44px;">${I.svg('shieldCheck', '', 22)}</div>
+          <div>
+            <div style="font-weight:800;font-size:15px;">Siempre bajo tu control</div>
+            <div class="slide-caption">Nunca inventamos datos ni enviamos ninguna candidatura sin tu confirmación.</div>
+          </div>
+        </div>`,
+      footerHtml: `<button id="btnTriggerCvInput" class="btn-primary">${I.svg('upload', '', 19)} Subir mi CV en PDF</button>`,
+    };
+  }
+
+  // --- SLIDE 2: PORTADA 3 CAMINOS ---
+  function buildSlide2() {
+    return {
+      bodyHtml: `
+        <div>
+          <h1 class="slide-h1">¿Cómo buscamos hoy?</h1>
+          <p class="slide-lead">Elige una opción y la aplicación te lleva paso a paso.</p>
+        </div>
+
+        <button id="cardGoMap" class="choice-card">
+          <div class="easont-icon-box">${I.svg('mapPin', '', 26)}</div>
+          <div style="flex:1; min-width:0;">
+            <div style="font-size:18px; font-weight:800;">Explorar en el mapa</div>
+            <div class="slide-caption">Mira ofertas cerca de tu ciudad o en remoto tocando cada burbuja.</div>
+          </div>
+          <span style="color:var(--accent);">${I.svg('chevronRight', '', 22)}</span>
+        </button>
+
+        <button id="cardGoList" class="choice-card">
+          <div class="easont-icon-box easont-icon-box--ok">${I.svg('sparkles', '', 26)}</div>
+          <div style="flex:1; min-width:0;">
+            <div style="font-size:18px; font-weight:800;">Mejores ofertas para mí</div>
+            <div class="slide-caption">Revisa tarjetas grandes una por una ordenadas según tu perfil.</div>
+          </div>
+          <span style="color:var(--accent);">${I.svg('chevronRight', '', 22)}</span>
+        </button>
+
+        <div class="glass-card" style="display:flex; flex-direction:column; gap:10px;">
+          <div style="display:flex; align-items:center; gap:12px;">
+            <div class="easont-icon-box" style="width:44px; height:44px;">${I.svg('link', '', 22)}</div>
+            <div>
+              <div style="font-size:17px; font-weight:800;">Ya tengo un enlace</div>
+              <div class="slide-caption">Pega una oferta de LinkedIn u otro portal</div>
+            </div>
+          </div>
+          <div style="display:flex; gap:8px;">
+            <input id="linkedinUrlInput" type="url" class="field-input" placeholder="https://www.linkedin.com/jobs/view/..." />
+            <button id="btnInspectUrl" class="btn-primary" style="width:auto; min-width:74px; min-height:48px;">Ir</button>
+          </div>
+        </div>
+
+        <button id="btnGoHiddenMarket" class="btn-link-subtle">
+          ${I.svg('mail', '', 18)} Escribir a empresas que no han publicado oferta
+        </button>`,
+      footerHtml: `<button id="btnFooterMap" class="btn-primary">${I.svg('compass', '', 19)} Abrir el mapa de ofertas</button>`,
+    };
+  }
+
+  // --- SLIDE 3: MAPA REAL O LISTA 1-A-1 ---
+  function buildSlide3() {
+    const modeBtnLabel = state.browseMode === 'map'
+      ? `${I.svg('list', '', 17)} Ver en lista`
+      : `${I.svg('mapPin', '', 17)} Ver en mapa`;
+
+    const controlsHtml = `
+      <div style="display:flex; gap:8px;">
+        <div style="flex:1; position:relative;">
+          <input id="offerSearchInput" type="search" class="field-input" style="padding-left:40px;"
+            placeholder="Puesto, ciudad o -excluir..." value="${esc(state.searchQuery)}" />
+          <span style="position:absolute; left:12px; top:50%; transform:translateY(-50%); color:var(--text-muted); pointer-events:none;">
+            ${I.svg('search', '', 18)}
+          </span>
+        </div>
+        <button id="btnToggleBrowseMode" class="btn-soft" style="flex-shrink:0;">${modeBtnLabel}</button>
+      </div>
+      <div class="chip-row">
+        ${[
+          { id: 'all', label: 'Todos' },
+          { id: 'es', label: 'España' },
+          { id: 'remote', label: 'Remoto' },
+        ].map(f => `
+          <button class="chip ${isFilterChipActive(f.id) ? 'chip--active' : ''}" data-filter="${f.id}" aria-pressed="${isFilterChipActive(f.id) ? 'true' : 'false'}">${f.label}</button>
+        `).join('')}
+        <button id="btnToggleNoise" class="chip ${state.hideNoise ? 'chip--active' : ''}" aria-pressed="${state.hideNoise ? 'true' : 'false'}">
+          ${I.svg('shieldCheck', '', 15)} Sin intermediarios
+        </button>
+        ${(state.searchQuery.trim() || state.filterSpain || state.filterRemote || state.hideNoise)
+          ? `<button id="btnSaveSearchPreset" class="chip" style="border-color:var(--accent-soft); color:var(--accent); font-weight:700;">+ Guardar búsqueda</button>`
+          : ''}
+      </div>
+      ${state.savedSearches.length ? `
+        <div class="chip-row" style="margin-top:-2px;">
+          ${state.savedSearches.slice(0, 6).map(s => `
+            <span class="chip" style="padding-right:6px; gap:6px;">
+              <button type="button" data-preset-id="${esc(s.id)}" style="background:none; border:none; padding:0; color:inherit; font:inherit; cursor:pointer;">${esc(s.name)}</button>
+              <button type="button" data-del-preset-id="${esc(s.id)}" aria-label="Borrar búsqueda" style="background:none; border:none; padding:0 2px; color:var(--text-muted); cursor:pointer; display:inline-flex;">${I.svg('x', '', 12)}</button>
+            </span>`).join('')}
+        </div>` : ''}`;
+
+    if (state.browseMode === 'map') {
+      return {
+        bodyHtml: `
+          ${controlsHtml}
+          <div class="map-shell" data-no-swipe="1">
+            <div id="offersMapBox" class="offers-map-box"></div>
+            <button id="btnFloatingRemote" class="map-floating-remote">
+              ${I.svg('globe', '', 16)}
+              <span id="floatingRemoteCount">Remoto · ${state.remoteCount}</span>
+            </button>
+            <div class="map-status-note">
+              <span id="mapStatusPill" class="map-status-pill">${esc(state.mapStatusText || 'Toca una burbuja para ver ofertas')}</span>
+              <button id="btnRetryMapPill" type="button" class="map-status-pill" style="display:${state.mapError ? 'inline-flex' : 'none'}; margin-left:6px; pointer-events:auto; cursor:pointer; background:var(--accent); color:#fff; border-color:transparent;">Reintentar</button>
+            </div>
+          </div>`,
+        footerHtml: `<button id="btnOpenTopZone" class="btn-primary">${I.svg('briefcase', '', 19)} Ver mejores ofertas disponibles</button>`,
+      };
+    }
+
+    // Lista múltiple con swipe lateral (derecha = favoritos, izquierda = descartar)
+    if (state.mapLoading) {
+      return {
+        bodyHtml: `${controlsHtml}
+          <div class="glass-card" style="text-align:center; padding:32px;">
+            ${I.thinkingOrb('searching', 76)}
+            <p class="slide-lead" style="margin-top:12px;">Buscando las mejores ofertas para ti...</p>
+          </div>`,
+        footerHtml: `<button class="btn-soft" style="width:100%" disabled>Cargando...</button>`,
+      };
+    }
+
+    if (!state.listOffers.length) {
+      return {
+        bodyHtml: `${controlsHtml}
+          <div class="glass-card" style="text-align:center; padding:26px;">
+            <h2 class="slide-h2">Sin resultados con ese filtro</h2>
+            <p class="slide-lead">Prueba otra palabra o pulsa en "Todos".</p>
+          </div>`,
+        footerHtml: `<button id="btnClearListFilter" class="btn-primary">Ver todas las ofertas</button>`,
+      };
+    }
+
+    const visible = getVisibleListOffers();
+    if (!visible.length) {
+      return {
+        bodyHtml: `${controlsHtml}
+          <div class="glass-card" style="text-align:center; padding:26px; display:flex; flex-direction:column; gap:12px; align-items:center;">
+            <h2 class="slide-h2">Ya revisaste todas las ofertas de esta vista</h2>
+            <p class="slide-lead" style="margin:0;">Tienes ${state.favorites.length} guardadas en favoritos y ${state.dismissedKeys.size} descartadas.</p>
+            ${state.dismissedKeys.size ? `<button id="btnResetDismissed" class="btn-primary" style="width:auto; min-height:44px; font-size:14px;">Recuperar descartadas</button>` : ''}
+          </div>`,
+        footerHtml: `<button id="btnSwitchToMapFooter" class="btn-soft" style="width:100%;">${I.svg('mapPin', '', 18)} Explorar en el mapa</button>`,
+      };
+    }
+
+    const slice = visible.slice(0, state.listVisibleCount);
+    const remainingCount = visible.length - slice.length;
+    const cardsHtml = slice.map((o, idx) => {
+      const mPct = Math.round(Number(o.unified_match_pct || o.rank_score || o.keyword_coverage_pct || 72));
+      const sSal = formatSalary(o.salary);
+      const preview = String(o.description || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+      return `
+        <div class="swipe-card-wrap" data-swipe-wrap="${idx}">
+          <div class="swipe-card-bg" data-swipe-bg="${idx}" aria-hidden="true">
+            <span class="swipe-card-bg-side">${I.svg('heartFilled', '', 18)} Favorito</span>
+            <span class="swipe-card-bg-side">Descartar ${I.svg('x', '', 18)}</span>
+          </div>
+          <div class="glass-card swipe-card-fg" data-list-card="${idx}" style="padding:15px; display:flex; flex-direction:column; gap:10px;">
+            <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
+              <div style="min-width:0; flex:1;">
+                <h2 class="slide-h2" style="font-size:18px; line-height:1.25;">${esc(o.title || 'Oferta')}</h2>
+                <div style="font-size:14px; font-weight:700; color:var(--accent); margin-top:2px;">
+                  ${esc(o.company || 'Empresa')}
+                </div>
+              </div>
+              <span class="pill-badge pill-badge--ok" style="flex-shrink:0;">${mPct}%</span>
+            </div>
+            <div class="chip-row">
+              <span class="chip">${I.svg('mapPin', '', 14)} ${esc(o.hiring_jurisdiction || o.location || 'Remoto / España')}</span>
+              ${sSal ? `<span class="chip chip--ok">${esc(sSal)}</span>` : ''}
+              ${o.is_direct_ats ? `<span class="chip chip--ok">${I.svg('shieldCheck', '', 14)} Web directa</span>` : ''}
+              ${o.ghost_reason ? `<span class="pill-badge pill-badge--warn">${esc(o.ghost_reason)}</span>` : ''}
+              ${(o.dealbreaker_violations && o.dealbreaker_violations.length) ? `<span class="pill-badge pill-badge--warn">${esc(o.dealbreaker_violations[0])}</span>` : ''}
+            </div>
+            ${preview ? `<p class="slide-caption" style="margin:0; font-size:13.5px; line-height:1.45;">${esc(preview.length > 150 ? preview.slice(0, 149) + '…' : preview)}</p>` : ''}
+            <div style="display:flex; gap:8px; margin-top:2px;">
+              <button type="button" class="btn-soft" data-swipe-left-idx="${idx}" style="min-height:38px; padding:6px 10px; font-size:13px;" title="Descartar">${I.svg('x', '', 15)} Descartar</button>
+              <button type="button" class="btn-soft" data-inspect-idx="${idx}" style="flex:1; min-height:38px; padding:6px 10px; font-size:13px;">Ver detalles</button>
+              <button type="button" class="btn-soft" data-swipe-right-idx="${idx}" style="min-height:38px; padding:6px 10px; font-size:13px; color:var(--accent); border-color:var(--accent-soft);" title="Guardar en favoritos">${I.svg('heart', '', 15)}</button>
+            </div>
+          </div>
+        </div>`;
+    }).join('');
+
+    return {
+      bodyHtml: `${controlsHtml}
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
+          <span class="slide-caption" style="font-weight:700;">${visible.length} ofertas para ti</span>
+          <span class="slide-caption" style="font-size:12px;">Desliza → Favorito · ← Descartar</span>
+        </div>
+        ${state.dismissedKeys.size ? `
+          <div style="display:flex; justify-content:flex-end;">
+            <button id="btnResetDismissed" type="button" class="btn-link-subtle" style="font-size:12.5px; padding:2px 6px;">Recuperar ${state.dismissedKeys.size} descartadas</button>
+          </div>` : ''}
+        <div class="offer-swipe-list" data-no-swipe="1">${cardsHtml}</div>`,
+      footerHtml: remainingCount > 0
+        ? `<button id="btnShowMoreList" class="btn-primary">Mostrar más ofertas (${remainingCount} restantes)</button>`
+        : `<button id="btnSwitchToMapFooter" class="btn-soft" style="width:100%;">${I.svg('mapPin', '', 18)} Explorar en el mapa</button>`,
+    };
+  }
+
+  // --- SLIDE 4: MATCH Y HABILIDADES ---
+  function buildSlide4() {
+    const off = state.selectedOffer || {};
+    const det = (state.describeData && state.describeData.details) || {};
+    const ks = (state.describeData && state.describeData.keyword_scan) || {};
+    const matched = (ks.matched_skills && ks.matched_skills.length ? ks.matched_skills : off.matched_skills) || [];
+    const gaps = (ks.gap_skills && ks.gap_skills.length ? ks.gap_skills : off.gap_skills) || [];
+    const basePct = Number(ks.coverage_pct != null ? ks.coverage_pct : (off.unified_match_pct || off.rank_score || 74));
+    const bonus = Math.min(20, state.confirmedSkills.size * 4);
+    const pct = Math.min(99, Math.max(25, Math.round(basePct + bonus)));
+    const favActive = isFavorite(off);
+    const offerUrl = safeUrl(det.url || off.url);
+    const locLabel = det.location || off.hiring_jurisdiction || off.location || (off.remote ? 'Remoto' : '');
+    const salLabel = formatSalary(det.salary) || formatSalary(off.salary);
+    const highlights = Array.isArray(det.highlights) ? det.highlights : [];
+    const portalLabel = String(det.portal || off.portal || '').trim();
+    const dateLabel = String(det.posted || off.date || off.first_seen || '').trim();
+    const rawDesc = String(det.description_text || off.description || '').replace(/<[^>]+>/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+    const isLongDesc = rawDesc.length > 420;
+    const shownDesc = (isLongDesc && !state.descExpanded) ? rawDesc.slice(0, 420).trimEnd() + '…' : rawDesc;
+
+    const r = 42;
+    const circ = 2 * Math.PI * r;
+    const dash = circ - (pct / 100) * circ;
+    const fb = det.fit_breakdown || null;
+    const hasQueueNav = Array.isArray(state.inspectQueue) && state.inspectQueue.length > 1 && state.inspectIndex >= 0;
+
+    return {
+      bodyHtml: `
+        ${hasQueueNav ? `
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+            <button id="btnInspectPrev" type="button" class="btn-soft" style="min-height:36px; padding:6px 12px; font-size:13px;" ${state.inspectIndex <= 0 ? 'disabled' : ''}>
+              ${I.svg('arrowLeft', '', 15)} Anterior
+            </button>
+            <span class="slide-caption" style="font-size:12.5px; font-weight:700;">Oferta ${state.inspectIndex + 1} de ${state.inspectQueue.length}</span>
+            <button id="btnInspectNext" type="button" class="btn-soft" style="min-height:36px; padding:6px 12px; font-size:13px;" ${state.inspectIndex >= state.inspectQueue.length - 1 ? 'disabled' : ''}>
+              Siguiente ${I.svg('arrowRight', '', 15)}
+            </button>
+          </div>` : ''}
+        <div class="glass-card" style="display:flex; flex-direction:column; gap:12px;">
+          <div style="display:flex; align-items:center; gap:16px;">
+            <svg width="102" height="102" viewBox="0 0 102 102" style="flex-shrink:0;">
+              <circle cx="51" cy="51" r="${r}" fill="none" stroke="var(--glass-outline)" stroke-width="10"/>
+              <circle cx="51" cy="51" r="${r}" fill="none" stroke="var(--accent)" stroke-width="10"
+                stroke-linecap="round" stroke-dasharray="${circ}" stroke-dashoffset="${dash}"
+                transform="rotate(-90 51 51)" style="transition: stroke-dashoffset 280ms ease;"/>
+              <text x="51" y="57" text-anchor="middle" font-size="22" font-weight="800" fill="currentColor">${pct}%</text>
+            </svg>
+            <div style="min-width:0; flex:1;">
+              <div class="slide-caption" style="font-weight:700;">${esc(off.company || 'Oferta seleccionada')}</div>
+              <h1 class="slide-h2" style="margin-top:2px;">${esc(off.title || 'Puesto')}</h1>
+              <div style="margin-top:6px; display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                <span class="pill-badge pill-badge--ok">${pct >= 75 ? 'Muy buen encaje' : 'Encaje mejorable'}</span>
+                <button id="btnToggleFavSlide4" class="chip" style="min-height:32px; padding:4px 10px; ${favActive ? 'border-color:var(--accent);color:var(--accent);font-weight:700;' : ''}">
+                  ${I.svg(favActive ? 'heartFilled' : 'heart', '', 15)} ${favActive ? 'Guardada' : 'Guardar'}
+                </button>
+              </div>
+            </div>
+          </div>
+          ${fb ? `
+            <div class="fit-bars-grid">
+              ${[
+                { label: 'Stack técnico', val: fb.stack },
+                { label: 'Nivel', val: fb.seniority },
+                { label: 'Modalidad', val: fb.logistics },
+                { label: 'Curva', val: fb.growth },
+              ].map(ax => `
+                <div class="fit-bar-item">
+                  <div class="fit-bar-head"><span>${ax.label}</span><span>${Math.round(Number(ax.val || 0))}%</span></div>
+                  <div class="fit-bar-track"><div class="fit-bar-fill" style="width:${Math.max(8, Math.min(100, Number(ax.val || 0)))}%;"></div></div>
+                </div>`).join('')}
+            </div>` : ''}
+        </div>
+
+        ${state.describeLoading ? `<div class="slide-caption">Cargando detalles y requisitos de la oferta...</div>` : ''}
+
+        <div class="glass-card" style="display:flex; flex-direction:column; gap:10px;">
+          <div style="font-size:13px; font-weight:800; color:var(--text-muted);">QUÉ OFRECE EL PUESTO</div>
+          <div class="chip-row">
+            ${locLabel ? `<span class="chip">${I.svg('mapPin', '', 14)} ${esc(locLabel)}</span>` : ''}
+            ${(det.remote || off.remote) ? `<span class="chip chip--ok">${I.svg('globe', '', 14)} Remoto</span>` : ''}
+            ${salLabel ? `<span class="chip chip--ok">${esc(salLabel)}</span>` : ''}
+            ${portalLabel ? `<span class="chip">${esc(portalLabel)}</span>` : ''}
+            ${dateLabel ? `<span class="chip">${esc(dateLabel.slice(0, 10))}</span>` : ''}
+            ${off.is_recruiter ? `<span class="pill-badge pill-badge--warn">Intermediario</span>` : ''}
+            ${off.ghost_reason ? `<span class="pill-badge pill-badge--warn">${esc(off.ghost_reason)}</span>` : ''}
+          </div>
+          ${highlights.length ? `
+            <ul style="margin:0; padding-left:18px; display:flex; flex-direction:column; gap:4px; font-size:13.5px; color:var(--text-muted);">
+              ${highlights.map(h => `<li>${esc(h)}</li>`).join('')}
+            </ul>` : ''}
+          ${shownDesc
+            ? `<div style="font-size:14.5px; line-height:1.5; white-space:pre-line; color:var(--text);">${esc(shownDesc)}</div>`
+            : `<div class="slide-caption">El portal de origen no incluyó descripción detallada en el feed. Puedes abrir el enlace original para verla completa.</div>`}
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            ${isLongDesc ? `<button id="btnToggleFullDesc" class="btn-soft" style="min-height:38px; font-size:13px; padding:6px 12px;">${state.descExpanded ? 'Mostrar menos' : 'Ver descripción completa'}</button>` : ''}
+            ${offerUrl ? `<a href="${esc(offerUrl)}" target="_blank" rel="noopener" class="btn-soft" style="min-height:38px; font-size:13px; padding:6px 12px; text-decoration:none;">${I.svg('externalLink', '', 15)} Abrir oferta original</a>` : ''}
+          </div>
+        </div>
+
+        <div class="glass-card">
+          <div style="font-size:13px; font-weight:800; color:var(--text-muted); margin-bottom:10px;">LO QUE YA TIENES EN TU CV</div>
+          <div class="chip-row">
+            ${matched.length
+              ? matched.slice(0, 10).map(s => `<span class="chip chip--ok">${I.svg('check', '', 15)} ${esc(s)}</span>`).join('')
+              : `<span class="slide-caption">Tu experiencia general servirá como base.</span>`}
+          </div>
+        </div>
+
+        <div class="glass-card">
+          <div style="font-size:16px; font-weight:800;">¿También sabes algo de esto?</div>
+          <div class="slide-caption" style="margin:4px 0 12px;">Toca solo lo que sea verdad. Nunca añadiremos habilidades que no hayas confirmado:</div>
+          <div class="chip-row">
+            ${gaps.length
+              ? gaps.slice(0, 12).map(s => {
+                  const active = state.confirmedSkills.has(s);
+                  return `<button class="chip ${active ? 'chip--active' : ''}" data-gap="${esc(s)}">
+                    ${active ? I.svg('check', '', 15) : ''} ${esc(s)}
+                  </button>`;
+                }).join('')
+              : `<span class="slide-caption">No faltan requisitos técnicos clave para este puesto.</span>`}
+          </div>
+        </div>`,
+      footerHtml: `<button id="btnBuildCv" class="btn-primary">${I.svg('sparkles', '', 19)} Crear mi CV para este puesto</button>`,
+    };
+  }
+
+  // --- SLIDE 5: CV LISTO ---
+  function buildSlide5() {
+    if (state.tailorLoading) {
+      const comp = (state.selectedOffer && state.selectedOffer.company) || 'esta oferta';
+      return {
+        bodyHtml: `
+          <div class="glass-card" style="text-align:center; padding:40px 20px;">
+            ${I.thinkingOrb('composing', 92)}
+            <h1 class="slide-h1" style="margin-top:18px;">Adaptando tu currículum...</h1>
+            <p class="slide-lead">Destacando tus logros reales para <strong>${esc(comp)}</strong> sin inventar nada.</p>
+          </div>`,
+        footerHtml: `<button class="btn-soft" style="width:100%;" disabled>Preparando tu PDF...</button>`,
+      };
+    }
+
+    if (state.tailorError && !state.tailorResult) {
+      return {
+        bodyHtml: `
+          <div class="glass-card">
+            <span class="pill-badge pill-badge--warn">Aviso de IA</span>
+            <h1 class="slide-h1" style="margin-top:10px;">No pude adaptar con IA</h1>
+            <p class="slide-lead">${esc(state.tailorError)}</p>
+            <div style="display:flex; flex-direction:column; gap:10px; margin-top:14px;">
+              <button id="btnRetryTailor" class="btn-primary">${I.svg('refresh', '', 18)} Reintentar con IA</button>
+              <button id="btnFallbackRender" class="btn-soft">${I.svg('fileText', '', 18)} Generar PDF directo con mi CV</button>
+            </div>
+          </div>`,
+        footerHtml: `<button id="btnSkipToApply" class="btn-soft" style="width:100%;">Continuar igualmente ${I.svg('arrowRight', '', 18)}</button>`,
+      };
+    }
+
+    const res = state.tailorResult || {};
+    const rep = res.score_report || {};
+    const score = rep.total_score != null ? Math.round(rep.total_score) : 88;
+    const pdfPath = res.pdf_relpath || '';
+    const pdfHref = pdfPath ? buildUrl('/api/document?path=' + encodeURIComponent(pdfPath)) : '';
+
+    return {
+      bodyHtml: `
+        <div class="glass-card" style="display:flex; align-items:center; justify-content:space-between; gap:12px;">
+          <div>
+            <span class="pill-badge pill-badge--ok">${I.svg('check', '', 15)} Listo para enviar</span>
+            <h1 class="slide-h1" style="margin-top:8px;">Nota de tu CV: ${score} / 100</h1>
+            <p class="slide-caption" style="margin:4px 0 0;">Formato limpio y legible para filtros automáticos.</p>
+          </div>
+          <button id="btnUndoCv" class="btn-soft" style="min-height:40px; font-size:13px; flex-shrink:0;" title="Volver a la versión anterior">Deshacer</button>
+        </div>
+
+        <div class="glass-card">
+          <div style="font-size:16px; font-weight:800; margin-bottom:10px;">Elige un diseño visual</div>
+          <div class="grid-2">
+            ${TEMPLATES.map(t => `
+              <button class="template-card ${state.templateId === t.id ? 'template-card--active' : ''}" data-tpl="${t.id}">
+                <div style="font-size:15px; font-weight:800;">${esc(t.label)}</div>
+                <div class="slide-caption" style="font-size:12px; margin-top:2px;">${esc(t.note)}</div>
+              </button>
+            `).join('')}
+          </div>
+          <button id="btnToggleMaskContact" class="chip ${state.maskContact ? 'chip--active' : ''}" style="margin-top:12px;">
+            ${I.svg('shieldCheck', '', 15)} ${state.maskContact ? 'Teléfono oculto en el PDF' : 'Ocultar teléfono en el PDF'}
+          </button>
+        </div>
+
+        ${pdfHref ? `
+          <a id="btnDownloadPdf" href="${esc(pdfHref)}" target="_blank" download class="btn-soft" style="width:100%; text-decoration:none;">
+            ${I.svg('download', '', 19)} Descargar mi CV en PDF
+          </a>` : `
+          <button id="btnFallbackRender" class="btn-soft" style="width:100%;">
+            ${I.svg('fileText', '', 19)} Compilar PDF ahora
+          </button>`}`,
+      footerHtml: `<button id="btnGoApply" class="btn-primary">Ir a enviar candidatura ${I.svg('arrowRight', '', 19)}</button>`,
+    };
+  }
+
+  // --- SLIDE 6: ENVIAR CANDIDATURA ---
+  function buildSlide6() {
+    const off = state.selectedOffer || {};
+    const url = safeUrl(off.url || '');
+    const pdfPath = (state.tailorResult && state.tailorResult.pdf_relpath) || '';
+    const pdfHref = pdfPath ? buildUrl('/api/document?path=' + encodeURIComponent(pdfPath)) : '';
+
+    return {
+      bodyHtml: `
+        <div class="glass-card">
+          <h1 class="slide-h1">Último paso: enviar</h1>
+          <p class="slide-lead">Por seguridad, tú haces el envío final en la web de la empresa y yo lo dejo guardado.</p>
+        </div>
+
+        <div class="glass-card" style="display:flex; flex-direction:column; gap:14px;">
+          <div class="step-item">
+            <span class="step-num">1</span>
+            <div>
+              <div style="font-weight:800;">Abre la oferta de ${esc(off.company || 'la empresa')}</div>
+              <div class="slide-caption">Sube el PDF que acabas de descargar.</div>
+            </div>
+          </div>
+          <div class="step-item">
+            <span class="step-num">2</span>
+            <div>
+              <div style="font-weight:800;">Vuelve aquí y confirma</div>
+              <div class="slide-caption">La guardaremos en tu historial y preparamos la entrevista.</div>
+            </div>
+          </div>
+        </div>
+
+        ${url ? `
+          <a id="btnOpenOfferUrl" href="${esc(url)}" target="_blank" rel="noopener" class="btn-soft" style="width:100%; text-decoration:none;">
+            ${I.svg('externalLink', '', 19)} Abrir oferta para enviar
+          </a>` : ''}
+        <div class="glass-card" style="display:flex; flex-direction:column; gap:8px;">
+          <div style="font-weight:800;">Mensaje corto (Prueba de trabajo)</div>
+          <div class="slide-caption">Si te piden nota o escribes por LinkedIn, copia este párrafo directo sin carta formal:</div>
+          ${state.pitchText ? `<div style="font-size:14px; line-height:1.45; padding:10px; border-radius:12px; background:var(--glass-surface-strong); border:1px solid var(--glass-outline);">${esc(state.pitchText)}</div>` : ''}
+          <button id="btnGenCopyPitch" class="btn-soft" style="min-height:44px; font-size:14px;" ${state.pitchLoading ? 'disabled' : ''}>
+            ${I.svg('mail', '', 17)} ${state.pitchText ? 'Copiar mensaje otra vez' : 'Generar y copiar mensaje corto'}
+          </button>
+        </div>
+        ${pdfHref ? `
+          <a href="${esc(pdfHref)}" target="_blank" download class="btn-link-subtle" style="text-decoration:none;">
+            ${I.svg('download', '', 17)} Volver a descargar el PDF
+          </a>` : ''}`,
+      footerHtml: `<button id="btnConfirmApplied" class="btn-primary">${I.svg('check', '', 19)} Ya la envié · Preparar entrevista</button>`,
+    };
+  }
+
+  // --- SLIDE 7: PRACTICA LA ENTREVISTA ---
+  function buildSlide7() {
+    const off = state.selectedOffer || {};
+    if (state.interviewLoading) {
+      return {
+        bodyHtml: `
+          <div class="glass-card" style="text-align:center; padding:36px 20px;">
+            ${I.thinkingOrb('composing', 86)}
+            <h1 class="slide-h1" style="margin-top:16px;">Preparando preguntas reales...</h1>
+            <p class="slide-lead">Adaptadas al puesto de ${esc(off.title || 'esta vacante')}.</p>
+          </div>`,
+        footerHtml: `<button class="btn-soft" style="width:100%" disabled>Generando preguntas...</button>`,
+      };
+    }
+
+    const total = state.interviewQuestions.length;
+    const q = total ? state.interviewQuestions[state.interviewIdx % total] : null;
+    const ev = state.interviewEval;
+
+    return {
+      bodyHtml: `
+        <div style="display:flex; align-items:center; justify-content:space-between;">
+          <span class="slide-caption" style="font-weight:800;">Pregunta ${total ? ((state.interviewIdx % total) + 1) : 1} de ${total || 1}</span>
+          <div style="display:flex; gap:8px;">
+            <button id="btnPrevQ" class="icon-btn" style="width:42px; height:40px;">${I.svg('arrowLeft', '', 18)}</button>
+            <button id="btnNextQ" class="icon-btn" style="width:42px; height:40px;">${I.svg('arrowRight', '', 18)}</button>
+          </div>
+        </div>
+
+        <div class="glass-card">
+          <div style="font-size:12px; font-weight:800; color:var(--accent); text-transform:uppercase;">
+            Entrevista · ${esc(off.company || 'Simulador')}
+          </div>
+          <h2 class="slide-h2" style="margin-top:6px;">${esc(q ? q.question : 'Cuéntame un proyecto del que estés especialmente orgulloso y qué impacto tuvo.')}</h2>
+        </div>
+
+        <div class="glass-card" style="display:flex; flex-direction:column; gap:10px;">
+          <textarea id="interviewAnswerBox" rows="4" class="field-input" style="min-height:110px; resize:vertical;"
+            placeholder="Escribe o dicta cómo responderías...">${esc(state.interviewAnswer)}</textarea>
+          <div style="display:flex; gap:8px;">
+            <button id="btnEvalAnswer" class="btn-primary" style="min-height:48px;" ${state.interviewEvalLoading ? 'disabled' : ''}>
+              ${state.interviewEvalLoading ? 'Analizando...' : 'Ver consejo de mejora'}
+            </button>
+            <button id="btnDictateVoice" class="btn-soft" style="width:54px; flex-shrink:0;" title="Dictar por voz">
+              ${I.svg('mic', '', 20)}
+            </button>
+          </div>
+          ${state.recordingVoice ? `<div class="slide-caption" style="color:var(--accent); font-weight:700;">Escuchando tu voz...</div>` : ''}
+        </div>
+
+        ${ev ? `
+          <div class="glass-card" style="border-color: var(--ok);">
+            <span class="pill-badge pill-badge--ok">Nota: ${Math.round(ev.total_score || 0)} / 100</span>
+            <div style="display:flex; flex-direction:column; gap:6px; margin-top:10px;">
+              ${(ev.tips || []).slice(0, 3).map(t => `<div style="font-size:14px;">• ${esc(t)}</div>`).join('')}
+              ${ev.ai_feedback ? `<div style="font-size:14px; color:var(--text-sub); margin-top:4px;">${esc(ev.ai_feedback)}</div>` : ''}
+            </div>
+          </div>` : ''}`,
+      footerHtml: `<button id="btnBackToHome" class="btn-primary">Buscar otra oferta ${I.svg('arrowRight', '', 19)}</button>`,
+    };
+  }
+
+  // --- SLIDE 8: MERCADO OCULTO ---
+  function buildSlide8HiddenMarket() {
+    const camps = state.hmCompanies || [];
+    const created = state.hmCampaign;
+
+    return {
+      bodyHtml: `
+        <div class="glass-card">
+          <h1 class="slide-h1">Escribir a empresas sin oferta</h1>
+          <p class="slide-lead">Te ayudo a preparar correos personalizados en borrador para empresas tecnológicas cercanas.</p>
+          <div style="display:flex; flex-direction:column; gap:10px; margin-top:14px;">
+            <input id="hmRoleInput" type="text" class="field-input" value="${esc(state.hmRole)}" placeholder="Puesto que buscas..." />
+            <input id="hmCityInput" type="text" class="field-input" value="${esc(state.hmCity)}" placeholder="Ciudad (ej. Madrid, Barcelona...)" />
+            <button id="btnHmPreview" class="btn-primary" ${state.hmPreviewLoading ? 'disabled' : ''}>
+              ${I.svg('search', '', 18)} ${state.hmPreviewLoading ? 'Buscando...' : 'Buscar empresas cercanas'}
+            </button>
+          </div>
+        </div>
+
+        ${camps.length && !created ? `
+          <div class="glass-card" style="display:flex; flex-direction:column; gap:10px;">
+            <div style="font-weight:800;">${camps.length} empresas encontradas</div>
+            ${camps.slice(0, 5).map(c => `
+              <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 0; border-bottom:1px solid var(--glass-outline);">
+                <div>
+                  <div style="font-weight:700;">${esc(c.name)}</div>
+                  <div class="slide-caption" style="font-size:12px;">${esc((c.cities || []).join(', ') || state.hmCity)}</div>
+                </div>
+                <span class="pill-badge pill-badge--accent">${esc(c.sector || 'Tech')}</span>
+              </div>
+            `).join('')}
+            <button id="btnHmCreateDrafts" class="btn-primary">${I.svg('mail', '', 18)} Crear borradores listos para revisar</button>
+          </div>` : ''}
+
+        ${created ? `
+          <div class="glass-card" style="display:flex; flex-direction:column; gap:10px;">
+            <span class="pill-badge pill-badge--ok">${I.svg('check', '', 15)} Borradores creados</span>
+            <p class="slide-caption" style="margin:0;">Descarga cada archivo para abrirlo en tu correo y enviarlo cuando quieras:</p>
+            ${(created.items || []).slice(0, 5).map(it => {
+              const emlUrl = buildUrl('/api/campaigns/' + encodeURIComponent(created.slug) + '/eml?company=' + encodeURIComponent(it.company_id || it.company));
+              return `
+                <a href="${esc(emlUrl)}" download class="btn-soft" style="justify-content:space-between; text-decoration:none;">
+                  <span>${esc(it.company)}</span>
+                  ${I.svg('download', '', 18)}
+                </a>`;
+            }).join('')}
+          </div>` : ''}`,
+      footerHtml: `<button id="btnBackSlide2" class="btn-soft" style="width:100%;">${I.svg('arrowLeft', '', 18)} Volver al inicio</button>`,
+    };
+  }
+
+  // --- Bottom Sheet del Mapa ---
+  function renderBottomSheet() {
+    const el = document.getElementById('bottomSheet');
+    if (!el) return;
+    if (!state.sheetOpen) {
+      el.classList.remove('open');
+      return;
+    }
+    el.classList.add('open');
+    document.getElementById('sheetTitle').textContent = state.sheetTitle || 'Ofertas en esta zona';
+    const body = document.getElementById('sheetBody');
+    if (state.sheetLoading) {
+      body.innerHTML = `<div style="text-align:center; padding:24px;">${I.thinkingOrb('searching', 64)}<p class="slide-caption" style="margin-top:8px;">Cargando ofertas...</p></div>`;
+      return;
+    }
+    if (!state.sheetOffers.length) {
+      body.innerHTML = state.sheetMode === 'favorites'
+        ? `<div class="glass-card"><div style="font-weight:700;">Aún no tienes ofertas guardadas.</div><p class="slide-caption">Toca el corazón en cualquier oferta para tenerla siempre a mano.</p></div>`
+        : `<div class="glass-card"><div style="font-weight:700;">Sin ofertas visibles con el filtro actual.</div><p class="slide-caption">Prueba a quitar el texto del buscador.</p></div>`;
+      return;
+    }
+    const hasClosedFav = state.sheetMode === 'favorites' && state.sheetOffers.some(x => x.link_status === 'closed');
+    const favActionsHtml = state.sheetMode === 'favorites' ? `
+      <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
+        <button id="btnCheckFavLinks" class="btn-soft" style="flex:1; min-height:40px; font-size:13.5px;" ${state.checkingFavLinks ? 'disabled' : ''}>
+          ${I.svg('refresh', '', 15)} ${state.checkingFavLinks ? 'Comprobando...' : 'Comprobar enlaces'}
+        </button>
+        ${hasClosedFav ? `
+          <button id="btnPruneFavLinks" class="btn-soft" style="min-height:40px; font-size:13.5px; color:var(--err); border-color:var(--err);">
+            ${I.svg('x', '', 15)} Limpiar caducadas
+          </button>` : ''}
+      </div>` : '';
+
+    body.innerHTML = favActionsHtml + state.sheetOffers.map((o, idx) => {
+      const mPct = Math.round(Number(o.unified_match_pct || o.rank_score || 75));
+      const fav = isFavorite(o);
+      const sSal = formatSalary(o.salary);
+      const stLabel = o.link_status === 'live' ? 'Activa' : (o.link_status === 'closed' ? 'Caducada' : (o.link_status === 'unreachable' ? 'Sin confirmar' : ''));
+      const stClass = o.link_status === 'live' ? 'pill-badge pill-badge--ok' : (o.link_status === 'closed' ? 'pill-badge pill-badge--warn' : 'chip');
+      return `
+        <div class="glass-card" style="padding:14px; display:flex; flex-direction:column; gap:10px;">
+          <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
+            <div style="min-width:0; flex:1;">
+              <div style="font-size:16px; font-weight:800; line-height:1.25;">${esc(o.title || 'Oferta')}</div>
+              <div class="slide-caption" style="margin-top:2px;">${esc(o.company || 'Empresa')} · ${esc(o.hiring_jurisdiction || o.location || 'Remoto')}</div>
+            </div>
+            <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
+              <span class="pill-badge pill-badge--ok">${mPct}%</span>
+              <button class="icon-btn" data-sheet-fav="${idx}" style="width:34px; height:34px; color:${fav ? 'var(--accent)' : 'var(--text-muted)'};" aria-label="Guardar en favoritos">
+                ${I.svg(fav ? 'heartFilled' : 'heart', '', 17)}
+              </button>
+            </div>
+          </div>
+          ${(stLabel || sSal || o.ghost_reason || (o.dealbreaker_violations && o.dealbreaker_violations.length) || o.is_recruiter) ? `
+            <div class="chip-row">
+              ${stLabel ? `<span class="${stClass}">${stLabel}</span>` : ''}
+              ${sSal ? `<span class="chip chip--ok">${esc(sSal)}</span>` : ''}
+              ${o.is_recruiter ? `<span class="pill-badge pill-badge--warn">Intermediario</span>` : ''}
+              ${o.ghost_reason ? `<span class="pill-badge pill-badge--warn">${esc(o.ghost_reason)}</span>` : ''}
+              ${(o.dealbreaker_violations && o.dealbreaker_violations.length) ? `<span class="pill-badge pill-badge--warn">${esc(o.dealbreaker_violations[0])}</span>` : ''}
+            </div>` : ''}
+          <button class="btn-primary" style="min-height:44px; font-size:14px;" data-sheet-idx="${idx}">
+            Ver oferta y encaje ${I.svg('arrowRight', '', 17)}
+          </button>
+        </div>`;
+    }).join('');
+
+    const bCheckFav = document.getElementById('btnCheckFavLinks');
+    if (bCheckFav) bCheckFav.onclick = checkFavoriteLinksNow;
+    const bPruneFav = document.getElementById('btnPruneFavLinks');
+    if (bPruneFav) bPruneFav.onclick = pruneClosedFavoritesNow;
+    body.querySelectorAll('[data-sheet-idx]').forEach(btn => {
+      btn.onclick = () => {
+        const idx = Number(btn.getAttribute('data-sheet-idx'));
+        const off = state.sheetOffers[idx];
+        if (off) selectOfferAndInspect(off, state.sheetOffers, idx);
+      };
+    });
+    body.querySelectorAll('[data-sheet-fav]').forEach(btn => {
+      btn.onclick = () => {
+        const idx = Number(btn.getAttribute('data-sheet-fav'));
+        const off = state.sheetOffers[idx];
+        if (off) toggleFavoriteOffer(off);
+      };
+    });
+  }
+
+  // --- Cajón lateral Ajustes ---
+  function renderDrawer() {
+    const ov = document.getElementById('settingsOverlay');
+    if (!ov) return;
+    if (!state.drawerOpen) {
+      ov.classList.remove('open');
+      return;
+    }
+    ov.classList.add('open');
+
+    const ai = state.aiStatus || {};
+    const cloud = ai.cloud_api || {};
+    const cloudProv = cloud.provider || 'nvidia_nim';
+    const cloudConfigured = Boolean(cloud.configured);
+    const cloudLabel = cloud.provider_name || 'NVIDIA NIM';
+    const sy = state.syncStatus || {};
+    const syOffers = sy.total_deduped || sy.total_offers || state.mapTotalOffers;
+    const db = state.dealbreakers || {};
+    const body = document.getElementById('drawerBody');
+    const savedUrl = getServerUrl();
+
+    body.innerHTML = `
+      <div class="glass-card" style="padding:14px;">
+        <div style="display:flex; align-items:center; justify-content:space-between;">
+          <div style="font-weight:800; display:flex; align-items:center; gap:8px;">${I.svg('heartFilled', '', 18)} Mis favoritos</div>
+          <span class="pill-badge pill-badge--accent">${state.favorites.length}</span>
+        </div>
+        ${state.favorites.length ? `
+          <div style="margin-top:10px; display:flex; flex-direction:column; gap:6px;">
+            ${state.favorites.slice(0, 4).map((f, idx) => `
+              <button data-drawer-fav-idx="${idx}" style="background:none; border:none; padding:4px 0; text-align:left; cursor:pointer; color:inherit; font-size:13px; display:flex; justify-content:space-between; gap:8px;">
+                <span style="font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${esc(f.title || 'Oferta')}</span>
+                <span class="slide-caption" style="font-size:12px; flex-shrink:0;">${esc(f.company || '')}</span>
+              </button>`).join('')}
+          </div>` : `<div class="slide-caption" style="margin-top:6px;">Guarda puestos con el corazón para revisarlos luego.</div>`}
+      </div>
+
+      <div class="glass-card" style="padding:14px;">
+        <div style="display:flex; align-items:center; justify-content:space-between;">
+          <div style="font-weight:800; display:flex; align-items:center; gap:8px;">${I.svg('briefcase', '', 18)} Mis candidaturas</div>
+          <span class="pill-badge pill-badge--accent">${state.trackerRows.length}</span>
+        </div>
+        ${state.trackerRows.length ? `
+          <div style="margin-top:10px; display:flex; flex-direction:column; gap:6px;">
+            ${state.trackerRows.slice(0, 4).map(r => `
+              <div style="font-size:13px; display:flex; justify-content:space-between; gap:8px;">
+                <span style="font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${esc(r.company || r.Company || '')}</span>
+                <span class="slide-caption" style="font-size:12px;">${esc(r.status || r.Status || 'registrada')}</span>
+              </div>`).join('')}
+          </div>` : `<div class="slide-caption" style="margin-top:6px;">Aún no has marcado envíos.</div>`}
+      </div>
+
+      <div class="glass-card" style="padding:14px; display:flex; flex-direction:column; gap:8px;">
+        <div style="font-weight:800; display:flex; align-items:center; gap:8px;">${I.svg('cpu', '', 18)} Inteligencia Artificial</div>
+        <div class="slide-caption">Activa: <strong>${esc(cloudLabel)}</strong> ${cloudConfigured ? '<span style="color:var(--ok);font-weight:700;">(clave activa)</span>' : '(sin clave)'}</div>
+        <select id="drawerAiProvider" class="field-input" style="min-height:42px; font-size:14px;">
+          <option value="nvidia_nim" ${cloudProv === 'nvidia_nim' ? 'selected' : ''}>NVIDIA NIM (Recomendado)</option>
+          <option value="openai" ${cloudProv === 'openai' ? 'selected' : ''}>OpenAI</option>
+          <option value="groq" ${cloudProv === 'groq' ? 'selected' : ''}>Groq</option>
+          <option value="openrouter" ${cloudProv === 'openrouter' ? 'selected' : ''}>OpenRouter</option>
+        </select>
+        <input id="drawerAiKeyInput" type="password" class="field-input" style="min-height:42px; font-size:14px;"
+          placeholder="${esc(cloud.masked_key || 'Pega una nueva API Key (opcional)')}" />
+        <button id="btnDrawerSaveAi" class="btn-soft" style="min-height:42px; font-size:14px;">Guardar y probar IA</button>
+      </div>
+
+      <div class="glass-card" style="padding:14px; display:flex; flex-direction:column; gap:8px;">
+        <div style="font-weight:800; display:flex; align-items:center; gap:8px;">${I.svg('layers', '', 18)} Fuentes de empleo</div>
+        <div class="slide-caption">${syOffers ? `${syOffers} ofertas sincronizadas · cada 4 h` : 'Actualización automática cada 4 horas'}</div>
+        ${(() => {
+          const docList = (state.portalDoctor && Array.isArray(state.portalDoctor.portals)) ? state.portalDoctor.portals : [];
+          const okCount = docList.filter(p => p.enabled && p.status === 'ok').length;
+          const warnCount = docList.filter(p => p.enabled && (p.status === 'error' || p.status === 'degraded')).length;
+          if (!docList.length) return '';
+          return `
+            <div class="slide-caption" style="font-size:12.5px;">Diagnóstico: <strong>${okCount}</strong> activas · <strong>${warnCount}</strong> con aviso</div>
+            <button id="btnToggleDoctor" class="btn-soft" style="min-height:36px; font-size:13px;">
+              ${state.doctorOpen ? 'Ocultar diagnóstico' : 'Ver diagnóstico de fuentes'}
+            </button>
+            ${state.doctorOpen ? `
+              <div style="display:flex; flex-direction:column; gap:4px; max-height:170px; overflow-y:auto; padding-top:4px;">
+                ${docList.filter(p => p.enabled).map(p => `
+                  <div style="font-size:12px; display:flex; justify-content:space-between; gap:6px; border-bottom:1px solid var(--glass-outline); padding-bottom:3px;">
+                    <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${esc(p.name)}</span>
+                    <span style="color:${p.status === 'ok' ? 'var(--ok)' : (p.status === 'error' ? 'var(--err)' : 'var(--text-muted)')}; font-weight:700; flex-shrink:0;">${esc(p.status)} (${p.total_seen})</span>
+                  </div>`).join('')}
+              </div>` : ''}`;
+        })()}
+        <button id="btnDrawerSync" class="btn-soft" style="min-height:42px; font-size:14px;">
+          ${I.svg('refresh', '', 16)} Actualizar ofertas ahora
+        </button>
+      </div>
+
+      <div class="glass-card" style="padding:14px; display:flex; flex-direction:column; gap:8px;">
+        <div style="font-weight:800; display:flex; align-items:center; gap:8px;">${I.svg('sliders', '', 18)} Mis reglas innegociables</div>
+        <input id="drawerMinSalary" type="number" class="field-input" style="min-height:42px; font-size:14px;"
+          value="${esc(db.min_salary_eur || '')}" placeholder="Salario mínimo anual € (opcional)" />
+        <input id="drawerBlockedCos" type="text" class="field-input" style="min-height:42px; font-size:14px;"
+          value="${esc(Array.isArray(db.blocked_companies) ? db.blocked_companies.join(', ') : '')}" placeholder="Empresas a evitar (separadas por coma)" />
+        <label style="display:flex; align-items:center; gap:8px; font-size:14px; cursor:pointer;">
+          <input id="drawerNoOnsite" type="checkbox" ${db.no_onsite ? 'checked' : ''} /> Evitar ofertas 100 % presenciales
+        </label>
+        <button id="btnDrawerSaveRules" class="btn-soft" style="min-height:42px; font-size:14px;">Guardar reglas</button>
+        <button id="btnDrawerResetFeedback" class="btn-soft" style="min-height:38px; font-size:13px;">Reiniciar aprendizaje de swipes</button>
+      </div>
+
+      <div class="glass-card" style="padding:14px; display:flex; flex-direction:column; gap:8px;">
+        <div style="font-weight:800; display:flex; align-items:center; gap:8px;">${I.svg('wifi', '', 18)} Servidor de tu PC</div>
+        <div class="slide-caption" style="color:${state.healthOk ? 'var(--ok)' : 'var(--err)'}; font-weight:700;">${esc(state.healthText)}</div>
+        <input id="drawerServerUrl" type="url" class="field-input" style="min-height:42px; font-size:14px;"
+          value="${esc(savedUrl)}" placeholder="http://127.0.0.1:8931 o https://...ts.net" />
+        <div style="display:flex; gap:8px;">
+          <button id="btnDrawerSaveServer" class="btn-soft" style="flex:1; min-height:42px; font-size:14px;">Conectar</button>
+          <button id="btnDrawerUsb" class="btn-soft" style="min-height:42px; font-size:13px;">USB Local</button>
+        </div>
+      </div>
+
+      <a href="/classic" class="btn-link-subtle" style="text-decoration:none; font-size:14px;">
+        Abrir vista avanzada de escritorio
+      </a>`;
+
+    body.querySelectorAll('[data-drawer-fav-idx]').forEach(btn => {
+      btn.onclick = () => {
+        const idx = Number(btn.getAttribute('data-drawer-fav-idx'));
+        const off = state.favorites[idx];
+        if (off) {
+          closeDrawer();
+          selectOfferAndInspect(off, state.favorites, idx);
+        }
+      };
+    });
+    document.getElementById('btnDrawerSaveAi').onclick = saveAiKeyFromDrawer;
+    document.getElementById('btnDrawerSync').onclick = triggerPortalSyncNow;
+    const bDoc = document.getElementById('btnToggleDoctor');
+    if (bDoc) bDoc.onclick = () => { state.doctorOpen = !state.doctorOpen; renderDrawer(); };
+    const bResetFb = document.getElementById('btnDrawerResetFeedback');
+    if (bResetFb) {
+      bResetFb.onclick = async () => {
+        try {
+          await api('/api/feedback/reset', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+          showToast('Aprendizaje reiniciado');
+        } catch (e) {
+          showToast('Error: ' + e.message);
+        }
+      };
+    }
+    document.getElementById('btnDrawerSaveRules').onclick = async () => {
+      const minSal = Number(document.getElementById('drawerMinSalary').value || 0);
+      const blocked = document.getElementById('drawerBlockedCos').value || '';
+      const noOnsite = Boolean(document.getElementById('drawerNoOnsite').checked);
+      try {
+        const res = await api('/api/preferences/dealbreakers', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ min_salary_eur: minSal, blocked_companies: blocked, no_onsite: noOnsite }),
+        });
+        if (res && res.dealbreakers) state.dealbreakers = res.dealbreakers;
+        showToast('Reglas guardadas');
+      } catch (e) {
+        showToast('Error guardando reglas: ' + e.message);
+      }
+    };
+    document.getElementById('btnDrawerSaveServer').onclick = () => saveServerConnection(null);
+    document.getElementById('btnDrawerUsb').onclick = () => saveServerConnection('http://127.0.0.1:8931');
+  }
+
+  // --- Enlace de eventos de cada diapositiva ---
+  function wireSlideEvents() {
+    const fileInp = document.getElementById('hiddenCvInput');
+    const triggerCv = document.getElementById('btnTriggerCvInput');
+    if (triggerCv && fileInp) triggerCv.onclick = () => fileInp.click();
+
+    const s1Next = document.getElementById('btnSlide1Next');
+    if (s1Next) s1Next.onclick = () => goSlide(2);
+    const bTogSt = document.getElementById('btnToggleStories');
+    if (bTogSt) bTogSt.onclick = () => { state.storiesOpen = !state.storiesOpen; render(); };
+    const bSaveSt = document.getElementById('btnSaveStory');
+    if (bSaveSt) bSaveSt.onclick = saveStoriesFromSlide1;
+
+    const cMap = document.getElementById('cardGoMap');
+    if (cMap) cMap.onclick = () => { state.browseMode = 'map'; goSlide(3); };
+    const fMap = document.getElementById('btnFooterMap');
+    if (fMap) fMap.onclick = () => { state.browseMode = 'map'; goSlide(3); };
+    const cList = document.getElementById('cardGoList');
+    if (cList) cList.onclick = () => { state.browseMode = 'list'; goSlide(3); };
+    const bUrl = document.getElementById('btnInspectUrl');
+    if (bUrl) bUrl.onclick = () => inspectLinkedInInput(document.getElementById('linkedinUrlInput').value);
+    const bHm = document.getElementById('btnGoHiddenMarket');
+    if (bHm) bHm.onclick = () => goSlide(8);
+
+    // Slide 3
+    const searchInp = document.getElementById('offerSearchInput');
+    if (searchInp) {
+      searchInp.onkeydown = (ev) => {
+        if (ev.key === 'Enter') {
+          ev.preventDefault();
+          const val = searchInp.value;
+          searchInp.dataset.submittedVal = val;
+          state.searchQuery = val;
+          setTimeout(() => {
+            if (state.browseMode === 'map') loadMapOffers();
+            else loadListOffers();
+          }, 0);
+        }
+      };
+      searchInp.onchange = () => {
+        const val = searchInp.value;
+        if (searchInp.dataset.submittedVal === val && state.searchQuery === val) return;
+        searchInp.dataset.submittedVal = val;
+        state.searchQuery = val;
+        setTimeout(() => {
+          if (state.browseMode === 'map') loadMapOffers();
+          else loadListOffers();
+        }, 0);
+      };
+    }
+    const togMode = document.getElementById('btnToggleBrowseMode');
+    if (togMode) {
+      togMode.onclick = () => {
+        state.browseMode = state.browseMode === 'map' ? 'list' : 'map';
+        if (state.browseMode === 'list') loadListOffers();
+        else { render(); loadMapOffers(); }
+      };
+    }
+    document.querySelectorAll('[data-filter]').forEach(btn => {
+      btn.onclick = () => {
+        const f = btn.getAttribute('data-filter');
+        if (f === 'all') {
+          state.filterSpain = false;
+          state.filterRemote = false;
+        } else if (f === 'es') {
+          state.filterSpain = !state.filterSpain;
+        } else if (f === 'remote') {
+          state.filterRemote = !state.filterRemote;
+        }
+        syncSlide3FilterChips();
+        if (state.browseMode === 'map') loadMapOffers();
+        else loadListOffers();
+      };
+    });
+    const bNoise = document.getElementById('btnToggleNoise');
+    if (bNoise) {
+      bNoise.onclick = () => {
+        state.hideNoise = !state.hideNoise;
+        syncSlide3FilterChips();
+        if (state.browseMode === 'map') loadMapOffers();
+        else loadListOffers();
+      };
+    }
+    const flRemote = document.getElementById('btnFloatingRemote');
+    if (flRemote) flRemote.onclick = () => openZoneSheet({ city: 'Remoto', remoteOnly: true, count: state.remoteCount });
+    const retryMap = document.getElementById('btnRetryMapPill');
+    if (retryMap) retryMap.onclick = () => { retryMap.style.display = 'none'; loadMapOffers(); };
+    const topZone = document.getElementById('btnOpenTopZone');
+    if (topZone) {
+      topZone.onclick = () => {
+        const first = state.mapClusters && state.mapClusters[0];
+        if (first) openZoneSheet({ hubId: first.id, city: first.city, count: first.count });
+        else openZoneSheet({ city: 'Mejores ofertas', remoteOnly: false, count: state.mapTotalOffers });
+      };
+    }
+    const clrList = document.getElementById('btnClearListFilter');
+    if (clrList) clrList.onclick = () => { state.searchQuery = ''; state.filterSpain = false; state.filterRemote = false; loadListOffers(); };
+    const bSavePreset = document.getElementById('btnSaveSearchPreset');
+    if (bSavePreset) bSavePreset.onclick = saveCurrentSearchPreset;
+    document.querySelectorAll('[data-preset-id]').forEach(btn => {
+      btn.onclick = () => {
+        const sid = btn.getAttribute('data-preset-id');
+        const entry = state.savedSearches.find(s => s.id === sid);
+        if (entry) applySavedSearchPreset(entry);
+      };
+    });
+    document.querySelectorAll('[data-del-preset-id]').forEach(btn => {
+      btn.onclick = (ev) => {
+        ev.stopPropagation();
+        deleteSavedSearchPreset(btn.getAttribute('data-del-preset-id'));
+      };
+    });
+    const bResetDis = document.getElementById('btnResetDismissed');
+    if (bResetDis) bResetDis.onclick = resetDismissedOffers;
+    const bShowMore = document.getElementById('btnShowMoreList');
+    if (bShowMore) bShowMore.onclick = () => { state.listVisibleCount += 25; render(); };
+    const bMapFoot = document.getElementById('btnSwitchToMapFooter');
+    if (bMapFoot) bMapFoot.onclick = () => { state.browseMode = 'map'; render(); loadMapOffers(); };
+
+    const visibleList = getVisibleListOffers().slice(0, state.listVisibleCount);
+    const animateAndCommit = (idx, dir) => {
+      const off = visibleList[idx];
+      if (!off) return;
+      const fg = document.querySelector(`[data-list-card="${idx}"]`);
+      const bg = document.querySelector(`[data-swipe-bg="${idx}"]`);
+      if (bg) bg.setAttribute('data-swipe-dir', dir);
+      if (fg) {
+        fg.classList.remove('is-dragging');
+        fg.style.transform = dir === 'right' ? 'translateX(115%) rotate(4deg)' : 'translateX(-115%) rotate(-4deg)';
+        fg.style.opacity = '0';
+      }
+      setTimeout(() => {
+        if (dir === 'right') toggleFavoriteOffer(off);
+        else dismissOffer(off);
+      }, 170);
+    };
+
+    document.querySelectorAll('[data-inspect-idx]').forEach(btn => {
+      btn.onclick = (ev) => {
+        ev.stopPropagation();
+        const idx = Number(btn.getAttribute('data-inspect-idx'));
+        const off = visibleList[idx];
+        if (off) selectOfferAndInspect(off, visibleList, idx);
+      };
+    });
+    document.querySelectorAll('[data-swipe-right-idx]').forEach(btn => {
+      btn.onclick = (ev) => {
+        ev.stopPropagation();
+        animateAndCommit(Number(btn.getAttribute('data-swipe-right-idx')), 'right');
+      };
+    });
+    document.querySelectorAll('[data-swipe-left-idx]').forEach(btn => {
+      btn.onclick = (ev) => {
+        ev.stopPropagation();
+        animateAndCommit(Number(btn.getAttribute('data-swipe-left-idx')), 'left');
+      };
+    });
+    document.querySelectorAll('[data-list-card]').forEach(card => {
+      const idx = Number(card.getAttribute('data-list-card'));
+      const bg = document.querySelector(`[data-swipe-bg="${idx}"]`);
+      let startX = 0;
+      let startY = 0;
+      let dx = 0;
+      let dragging = false;
+      let pointerDown = false;
+      let blockDrag = false;
+
+      card.addEventListener('pointerdown', (ev) => {
+        if (ev.target && ev.target.closest('button, a')) {
+          blockDrag = true;
+          return;
+        }
+        blockDrag = false;
+        pointerDown = true;
+        dragging = false;
+        dx = 0;
+        startX = ev.clientX;
+        startY = ev.clientY;
+      });
+      card.addEventListener('pointermove', (ev) => {
+        if (!pointerDown || blockDrag) return;
+        const curDx = ev.clientX - startX;
+        const curDy = ev.clientY - startY;
+        if (!dragging) {
+          if (Math.abs(curDx) > 12 && Math.abs(curDx) > Math.abs(curDy) * 1.2) {
+            dragging = true;
+            card.classList.add('is-dragging');
+            try { card.setPointerCapture(ev.pointerId); } catch (_) {}
+          } else if (Math.abs(curDy) > 16) {
+            pointerDown = false;
+            return;
+          } else {
+            return;
+          }
+        }
+        dx = curDx;
+        const rot = Math.max(-6, Math.min(6, dx * 0.025));
+        card.style.transform = `translateX(${dx}px) rotate(${rot}deg)`;
+        if (bg) bg.setAttribute('data-swipe-dir', dx >= 0 ? 'right' : 'left');
+      });
+      const finishSwipe = () => {
+        if (!pointerDown) return;
+        pointerDown = false;
+        if (!dragging) return;
+        card.classList.remove('is-dragging');
+        if (dx > 85) {
+          animateAndCommit(idx, 'right');
+        } else if (dx < -85) {
+          animateAndCommit(idx, 'left');
+        } else {
+          card.style.transform = '';
+          if (bg) bg.removeAttribute('data-swipe-dir');
+        }
+        setTimeout(() => { dragging = false; }, 60);
+      };
+      card.addEventListener('pointerup', finishSwipe);
+      card.addEventListener('pointercancel', finishSwipe);
+      card.addEventListener('click', (ev) => {
+        if (dragging || Math.abs(dx) > 12 || (ev.target && ev.target.closest('button, a'))) return;
+        const off = visibleList[idx];
+        if (off) selectOfferAndInspect(off, visibleList, idx);
+      });
+    });
+
+    // Slide 4
+    const bInsPrev = document.getElementById('btnInspectPrev');
+    if (bInsPrev) {
+      bInsPrev.onclick = () => {
+        if (state.inspectIndex > 0) {
+          const nextIdx = state.inspectIndex - 1;
+          selectOfferAndInspect(state.inspectQueue[nextIdx], state.inspectQueue, nextIdx);
+        }
+      };
+    }
+    const bInsNext = document.getElementById('btnInspectNext');
+    if (bInsNext) {
+      bInsNext.onclick = () => {
+        if (state.inspectIndex >= 0 && state.inspectIndex + 1 < state.inspectQueue.length) {
+          const nextIdx = state.inspectIndex + 1;
+          selectOfferAndInspect(state.inspectQueue[nextIdx], state.inspectQueue, nextIdx);
+        }
+      };
+    }
+    const bFav4 = document.getElementById('btnToggleFavSlide4');
+    if (bFav4 && state.selectedOffer) bFav4.onclick = () => toggleFavoriteOffer(state.selectedOffer);
+    const bFullDesc = document.getElementById('btnToggleFullDesc');
+    if (bFullDesc) {
+      bFullDesc.onclick = () => {
+        state.descExpanded = !state.descExpanded;
+        render();
+      };
+    }
+    document.querySelectorAll('[data-gap]').forEach(btn => {
+      btn.onclick = () => {
+        const g = btn.getAttribute('data-gap');
+        if (state.confirmedSkills.has(g)) state.confirmedSkills.delete(g);
+        else state.confirmedSkills.add(g);
+        render();
+      };
+    });
+    const bCv = document.getElementById('btnBuildCv');
+    if (bCv) {
+      bCv.onclick = () => {
+        state.tailorResult = null;
+        goSlide(5);
+      };
+    }
+
+    // Slide 5
+    const bRetry = document.getElementById('btnRetryTailor');
+    if (bRetry) bRetry.onclick = () => runTailorForSelectedOffer(false);
+    const bFb = document.getElementById('btnFallbackRender');
+    if (bFb) bFb.onclick = () => runTailorForSelectedOffer(true);
+    const bSkipApply = document.getElementById('btnSkipToApply');
+    if (bSkipApply) bSkipApply.onclick = () => goSlide(6);
+    const bGoApply = document.getElementById('btnGoApply');
+    if (bGoApply) bGoApply.onclick = () => goSlide(6);
+    document.querySelectorAll('[data-tpl]').forEach(btn => {
+      btn.onclick = () => switchTemplateAndRender(btn.getAttribute('data-tpl'));
+    });
+    const bMask = document.getElementById('btnToggleMaskContact');
+    if (bMask) {
+      bMask.onclick = () => {
+        state.maskContact = !state.maskContact;
+        switchTemplateAndRender(state.templateId);
+      };
+    }
+    const bUndo = document.getElementById('btnUndoCv');
+    if (bUndo) bUndo.onclick = undoTailoredCv;
+
+    // Slide 6
+    const bPitch = document.getElementById('btnGenCopyPitch');
+    if (bPitch) bPitch.onclick = () => loadProofOfWorkPitch(true);
+    const bApplied = document.getElementById('btnConfirmApplied');
+    if (bApplied) bApplied.onclick = markApplicationSentAndPrepareInterview;
+
+    // Slide 7
+    const bPrevQ = document.getElementById('btnPrevQ');
+    if (bPrevQ && state.interviewQuestions.length) {
+      bPrevQ.onclick = () => {
+        state.interviewIdx = (state.interviewIdx - 1 + state.interviewQuestions.length) % state.interviewQuestions.length;
+        state.interviewEval = null;
+        render();
+      };
+    }
+    const bNextQ = document.getElementById('btnNextQ');
+    if (bNextQ && state.interviewQuestions.length) {
+      bNextQ.onclick = () => {
+        state.interviewIdx = (state.interviewIdx + 1) % state.interviewQuestions.length;
+        state.interviewEval = null;
+        render();
+      };
+    }
+    const ansBox = document.getElementById('interviewAnswerBox');
+    if (ansBox) ansBox.oninput = () => { state.interviewAnswer = ansBox.value; };
+    const bEval = document.getElementById('btnEvalAnswer');
+    if (bEval) bEval.onclick = evaluateInterviewAnswer;
+    const bMic = document.getElementById('btnDictateVoice');
+    if (bMic) bMic.onclick = dictateVoice;
+    const bHome = document.getElementById('btnBackToHome');
+    if (bHome) bHome.onclick = () => goSlide(2);
+
+    // Slide 8 (Mercado oculto)
+    const hmR = document.getElementById('hmRoleInput');
+    if (hmR) hmR.oninput = () => { state.hmRole = hmR.value; };
+    const hmC = document.getElementById('hmCityInput');
+    if (hmC) hmC.oninput = () => { state.hmCity = hmC.value; };
+    const bHmP = document.getElementById('btnHmPreview');
+    if (bHmP) bHmP.onclick = previewHiddenMarket;
+    const bHmD = document.getElementById('btnHmCreateDrafts');
+    if (bHmD) bHmD.onclick = createHiddenMarketDrafts;
+    const bBack2 = document.getElementById('btnBackSlide2');
+    if (bBack2) bBack2.onclick = () => goSlide(2);
+  }
+
+  // --- Share Intent Android & Gestos táctiles ---
+  function initShareListeners() {
+    const params = new URLSearchParams(window.location.search);
+    const shared = params.get('url') || params.get('text') || params.get('shared');
+    if (shared) inspectLinkedInInput(shared);
+
+    window.addEventListener('autojob:share', (e) => {
+      if (e && e.detail) inspectLinkedInInput(e.detail.url || e.detail.text || e.detail);
+    });
+
+    if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App) {
+      window.Capacitor.Plugins.App.addListener('appUrlOpen', (data) => {
+        try {
+          const u = new URL(data.url);
+          inspectLinkedInInput(u.searchParams.get('url') || u.searchParams.get('text') || data.url);
+        } catch (_) {
+          if (data && data.url) inspectLinkedInInput(data.url);
+        }
+      });
+      window.Capacitor.Plugins.App.addListener('backButton', prevSlide);
+    }
+  }
+
+  function initGlobalShellControls() {
+    document.getElementById('backBtn').innerHTML = I.svg('arrowLeft', '', 20);
+    updateTopbarFavBtn();
+    document.getElementById('themeBtn').innerHTML = I.svg('sunMoon', '', 20);
+    document.getElementById('settingsBtn').innerHTML = I.svg('settings', '', 20);
+    document.getElementById('closeSheetBtn').innerHTML = I.svg('x', '', 18);
+    document.getElementById('closeDrawerBtn').innerHTML = I.svg('x', '', 18);
+
+    document.getElementById('backBtn').onclick = prevSlide;
+    const favTopBtn = document.getElementById('favoritesBtn');
+    if (favTopBtn) favTopBtn.onclick = openFavoritesSheet;
+    document.getElementById('themeBtn').onclick = () => {
+      const cur = document.documentElement.getAttribute('data-theme') || 'light';
+      const next = cur === 'light' ? 'dark' : 'light';
+      document.documentElement.setAttribute('data-theme', next);
+      localStorage.setItem('autojob_theme', next);
+    };
+    document.getElementById('settingsBtn').onclick = openSettingsDrawer;
+    document.getElementById('closeDrawerBtn').onclick = closeSettingsDrawer;
+    document.getElementById('settingsOverlay').onclick = (e) => {
+      if (e.target && e.target.id === 'settingsOverlay') closeSettingsDrawer();
+    };
+    document.getElementById('closeSheetBtn').onclick = closeBottomSheet;
+    document.getElementById('hiddenCvInput').onchange = (e) => {
+      const f = e.target && e.target.files && e.target.files[0];
+      if (f) uploadPdfFile(f);
+      e.target.value = '';
+    };
+
+    // Swipe horizontal suave entre diapositivas (desactivado dentro del mapa o inputs)
+    const stage = document.getElementById('slideStage');
+    let sx = 0;
+    let sy = 0;
+    let swipeBlocked = false;
+    stage.addEventListener('touchstart', (ev) => {
+      const t = ev.touches && ev.touches[0];
+      if (!t) return;
+      sx = t.clientX;
+      sy = t.clientY;
+      swipeBlocked = Boolean(ev.target && ev.target.closest('.leaflet-container, [data-no-swipe], input, textarea, select, .bottom-sheet'));
+    }, { passive: true });
+    stage.addEventListener('touchend', (ev) => {
+      if (swipeBlocked) return;
+      const t = ev.changedTouches && ev.changedTouches[0];
+      if (!t) return;
+      const dx = t.clientX - sx;
+      const dy = t.clientY - sy;
+      if (Math.abs(dx) > 76 && Math.abs(dx) > Math.abs(dy) * 1.9) {
+        if (dx > 0 && state.slide > 1) {
+          prevSlide();
+        } else if (dx < 0) {
+          if (state.slide === 1 && state.hasProfile) goSlide(2);
+          else if (state.slide === 2) { state.browseMode = 'map'; goSlide(3); }
+          else if (state.slide >= 4 && state.slide < 7 && state.selectedOffer) goSlide(state.slide + 1);
+        }
+      }
+    }, { passive: true });
+  }
+
+  initGlobalShellControls();
+  bootstrap();
+})();

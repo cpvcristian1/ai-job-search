@@ -28,6 +28,14 @@ try:
 except Exception:
     _PLAYWRIGHT_AVAILABLE = False
 
+try:
+    from tools.form_inspector import classify_question as _classify_question
+except ImportError:
+    try:
+        from form_inspector import classify_question as _classify_question
+    except ImportError:
+        _classify_question = None
+
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -186,6 +194,24 @@ def _extract_fields(page: Page) -> list[dict]:
     return fields
 
 
+def _human_questions_for(fields: list[dict]) -> list[dict]:
+    """Identify extracted fields that require human review/input."""
+    if _classify_question is None:
+        return []
+    pending = []
+    for f in fields:
+        label = f.get("placeholder") or f.get("name") or f.get("selector") or ""
+        cls = _classify_question(label, f.get("options"))
+        if cls["owner"] == "person":
+            pending.append({
+                "selector": f.get("selector"),
+                "label": label,
+                "category": cls["category"],
+                "type": f.get("type"),
+            })
+    return pending
+
+
 def _generate_responses(fields: list[dict], context: dict | None = None) -> dict:
     """Generate a value for each field based on available context.
 
@@ -197,6 +223,16 @@ def _generate_responses(fields: list[dict], context: dict | None = None) -> dict
     for f in fields:
         selector = f["selector"]
         field_type = f["type"]
+
+        # Never auto-fill consent/GDPR or diversity/EEO fields without human review
+        if _classify_question is not None:
+            cls = _classify_question(f.get("placeholder") or f.get("name") or "", f.get("options"))
+            if cls["category"] in ("consent", "diversity_eeo"):
+                responses[selector] = ""
+                continue
+            if cls["category"] in ("work_auth", "salary_expectation", "open_opinion") and field_type != "select":
+                responses[selector] = ""
+                continue
 
         # Use existing value if already filled
         if f.get("value") and f["value"].strip():
@@ -395,9 +431,26 @@ def autofill_form(url: str, model_callable=None, output_dir: Path | None = None)
 
             # 1. Extract all interactive fields
             fields = _extract_fields(page)
+            pending_human = _human_questions_for(fields)
 
             # 2. Generate responses
-            responses = _generate_responses(fields, context={})
+            if model_callable:
+                responses = model_callable(fields)
+            else:
+                try:
+                    from tools.llm_gateway import LLMGateway, gateway_is_alive
+                    gw = LLMGateway()
+                    if gateway_is_alive(gw):
+                        responses = gw.generate_form_answers(fields)
+                    else:
+                        responses = _generate_responses(fields, context={})
+                except Exception:
+                    responses = _generate_responses(fields, context={})
+
+            # Always block silent auto-filling of consent/diversity fields
+            for pq in pending_human:
+                if pq["category"] in ("consent", "diversity_eeo"):
+                    responses[pq["selector"]] = ""
 
             # 3. Fill each extracted field. Nothing here can press submit:
             # buttons never enter _extract_fields (only text-ish inputs,
@@ -444,6 +497,12 @@ def autofill_form(url: str, model_callable=None, output_dir: Path | None = None)
                         f"{d['selector']} → {d['error']}" for d in report["failed_details"]
                     )
                 )
+            if pending_human:
+                summary_parts.append(
+                    "Pending human review: " + "; ".join(
+                        f"{q['label']} [{q['category']}]" for q in pending_human
+                    )
+                )
 
             summary_parts.append(
                 "NOTE: Form is left intact – no submit was pressed. "
@@ -460,6 +519,7 @@ def autofill_form(url: str, model_callable=None, output_dir: Path | None = None)
                 "filled_details": filled_details,
                 "failed_details": report["failed_details"],
                 "skipped_details": report["skipped_details"],
+                "pending_human_questions": pending_human,
             }
 
             return result

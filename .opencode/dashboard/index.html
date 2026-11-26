@@ -1,715 +1,81 @@
-<!DOCTYPE html>
-<html lang="es">
+<!doctype html>
+<html lang="es" data-theme="light">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#16181d">
-<title>AI Job Search — Panel</title>
-<style>
-  :root { --bg:#16181d; --panel:#1f232b; --line:#2e3440; --txt:#e6e9ef; --mut:#9aa3b2;
-          --acc:#7aa2f7; --ok:#9ece6a; --err:#f7768e; --run:#e0af68; }
-  body { background:var(--bg); color:var(--txt); font-family:system-ui,sans-serif; margin:0; }
-  header { padding:12px 20px; border-bottom:1px solid var(--line); display:flex; gap:12px; align-items:center; }
-  header h1 { font-size:18px; margin:0; }
-  header small { color:var(--mut); }
-  main { display:grid; grid-template-columns:300px 1fr; gap:12px; padding:12px 20px; max-width:1400px; margin:0 auto; }
-  .card { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px; }
-  .card h2 { font-size:14px; margin:0 0 10px; color:var(--mut); text-transform:uppercase; letter-spacing:.05em; }
-  button { background:var(--acc); color:#0b0d12; border:0; border-radius:6px; padding:8px 12px;
-           font-weight:600; cursor:pointer; width:100%; margin-bottom:8px; }
-  button:disabled { opacity:.45; cursor:default; }
-  button.ghost { background:transparent; color:var(--acc); border:1px solid var(--acc); }
-  input[type=text] { width:100%; box-sizing:border-box; background:#10131a; color:var(--txt);
-                     border:1px solid var(--line); border-radius:6px; padding:8px; margin-bottom:8px; }
-  select { width:100%; box-sizing:border-box; background:#10131a; color:var(--txt);
-           border:1px solid var(--line); border-radius:6px; padding:8px; margin-bottom:8px; }
-  .job { padding:8px; border:1px solid var(--line); border-radius:6px; margin-bottom:8px; cursor:pointer; }
-  .job.sel { border-color:var(--acc); }
-  .job .t { font-size:13px; }
-  .dot { display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:6px; }
-  .running { background:var(--run); } .done { background:var(--ok); }
-  .error { background:var(--err); } .interrupted { background:var(--mut); }
-  #chat { height:52vh; overflow-y:auto; border:1px solid var(--line); border-radius:6px; padding:10px;
-          background:#10131a; margin-bottom:8px; }
-  .msg { background:#232836; border-radius:6px; padding:8px 10px; margin-bottom:8px; white-space:pre-wrap;
-         font-size:14px; }
-  .chip { font-size:12px; color:var(--mut); margin-bottom:4px; font-family:monospace; }
-  .meta { font-size:12px; color:var(--ok); margin-bottom:4px; }
-  #answerRow { display:flex; gap:8px; }
-  #answerRow input { flex:1; margin:0; }
-  #answerRow button { width:auto; margin:0; }
-  table { width:100%; border-collapse:collapse; font-size:13px; }
-  th,td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); }
-  th { color:var(--mut); }
-  .badge { display:inline-block; padding:1px 8px; border-radius:10px; font-size:12px; background:#2e3440; }
-  .high { background:#2c4a2c; } .medium { background:#4a422c; } .low { background:#4a2c2c; }
-  nav { display:flex; gap:8px; padding:0 20px; max-width:1400px; margin:12px auto 0; }
-  nav button { width:auto; margin:0; }
-  section { display:none; } section.on { display:block; }
-  small.mut { color:var(--mut); }
-  .filters { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:8px; }
-  .filters input[type=text] { width:auto; flex:1 1 180px; margin:0; }
-  .filters select { width:auto; margin:0; }
-  .filters label { display:flex; align-items:center; gap:6px; font-size:13px; color:var(--mut); }
-  .grid2 { display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:8px; margin-top:8px; }
-  .grid2 input { margin:0; }
-  .langrow { display:flex; gap:8px; margin-bottom:8px; }
-  .langrow input { margin:0; }
-  .langrow select { margin:0; width:130px; }
-  .scroll { overflow-x:auto; }
-  .doclink { font-size:12px; margin-right:6px; }
-  @media (max-width:900px) {
-    main { grid-template-columns:1fr; padding:10px 12px; }
-    header, nav { padding:10px 12px; }
-    #chat { height:44vh; }
-    table { font-size:12px; }
-  }
-</style>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#eef3fb" />
+  <title>AutoJob — Asistente guiado de empleo</title>
+  <link rel="stylesheet" href="vendor/leaflet.css" />
+  <link rel="stylesheet" href="vendor/MarkerCluster.css" />
+  <link rel="stylesheet" href="vendor/MarkerCluster.Default.css" />
+  <link rel="stylesheet" href="tokens-easont.css" />
 </head>
 <body>
-<header>
-  <h1>🔎 AI Job Search</h1>
-  <small>Proveedor/modelo seleccionable · <span id="conn">conectando…</span></small>
-</header>
-<nav>
-  <button class="ghost" onclick="show('jobs')">Trabajos</button>
-  <button class="ghost" onclick="show('offers')">Ofertas</button>
-  <button class="ghost" onclick="show('tracker')">Tracker</button>
-  <button class="ghost" onclick="show('profile')">Perfil</button>
-  <button class="ghost" onclick="show('portals')">Fuentes</button>
-  <button class="ghost" onclick="show('report')">Informe</button>
-</nav>
-<main>
-  <div>
-    <section id="s-jobs" class="on">
-      <div class="card">
-        <h2>Acciones</h2>
-        <select id="modelList" onchange="chooseModel()"><option value="">Modelos detectados…</option></select>
-        <input id="model" type="text" placeholder="Modelo (p. ej. google/gemini-3.1-pro-preview u ollama/llama3.1)">
-        <button class="ghost" onclick="saveModel()">Guardar modelo predeterminado</button>
-        <small class="mut" id="modelnote" style="display:block;margin:-4px 0 8px"></small>
-        <button onclick="launch('scrape')">🔍 Buscar empleos</button>
-        <button onclick="launch('rank')">📊 Rankear ofertas</button>
-        <input id="url" type="text" placeholder="URL del puesto, o empresa para /contacto">
-        <button onclick="launch('apply')">✍️ Postularse (URL)</button>
-        <button class="ghost" onclick="launch('html-report')">📄 Generar informe</button>
-        <button class="ghost" onclick="launch('patterns')">📊 Patrones y canales</button>
-        <button class="ghost" onclick="launch('scan')">🌐 Portales ATS</button>
-        <button class="ghost" onclick="launch('calibrate')">🎯 Calibrar puntuaciones</button>
-        <button class="ghost" onclick="launch('titles')">🏷️ Títulos adyacentes</button>
-        <button class="ghost" onclick="launch('batch')">⚙️ Lote puntuable</button>
-        <button class="ghost" onclick="launchWithUrl('contacto')">🤝 Contacto (empresa)</button>
+  <div class="app-shell">
+    <div class="ambient-blob ambient-blob--1" aria-hidden="true"></div>
+    <div class="ambient-blob ambient-blob--2" aria-hidden="true"></div>
+
+    <!-- Barra superior única y limpia -->
+    <header class="slide-topbar">
+      <button id="backBtn" type="button" class="icon-btn" aria-label="Volver atrás"></button>
+
+      <div class="progress-wrap">
+        <div class="progress-meta">
+          <span id="stepTitle" class="progress-meta-title">Tu perfil</span>
+          <span id="stepCount">Paso 1 de 7</span>
+        </div>
+        <div class="progress-track">
+          <div id="progressFill" class="progress-fill" style="width: 14%;"></div>
+        </div>
       </div>
-      <div class="card" style="margin-top:12px">
-        <h2>Perfil / CV</h2>
-        <small class="mut">Paso 1 — tu CV en PDF</small>
-        <input id="cvfile" type="file" accept=".pdf,application/pdf" style="margin-bottom:8px">
-        <small class="mut">Paso 2 — idiomas, modo y ubicación</small>
-        <div id="cvlangs"></div>
-        <button class="ghost" onclick="addLangRow()">+ Añadir idioma</button>
-        <select id="cvworkmode">
-          <option value="remoto">Remoto</option>
-          <option value="híbrido">Híbrido</option>
-          <option value="presencial">Presencial</option>
-          <option value="cualquiera" selected>Cualquiera</option>
-        </select>
-        <input id="cvlocation" type="text" placeholder="Ubicación opcional (p. ej. Remote, Madrid)">
-        <small class="mut">Paso 3 — observaciones (p. ej. reorientar tu carrera)</small>
-        <input id="cvnotes" type="text" placeholder="Cuéntame tu objetivo…">
-        <button onclick="uploadCV()">⬆️ Subir CV y lanzar /setup</button>
-        <small class="mut" id="cvstatus"></small>
+
+      <button id="favoritesBtn" type="button" class="icon-btn icon-btn--fav" aria-label="Mis favoritos"></button>
+      <button id="themeBtn" type="button" class="icon-btn" aria-label="Cambiar tema claro u oscuro"></button>
+      <button id="settingsBtn" type="button" class="icon-btn" aria-label="Ajustes"></button>
+    </header>
+
+    <!-- Diapositiva activa (scroll vertical nativo para WebView Android) -->
+    <main id="slideStage" class="slide-stage"></main>
+
+    <!-- Acción principal fija abajo -->
+    <footer class="slide-footer">
+      <div id="slideFooterInner" class="slide-footer-inner"></div>
+    </footer>
+
+    <!-- Bottom Sheet para ofertas de una ciudad del mapa -->
+    <section id="bottomSheet" class="bottom-sheet" aria-label="Ofertas de la zona">
+      <div class="sheet-handle-row"><div class="sheet-handle"></div></div>
+      <div class="sheet-head">
+        <div>
+          <h2 id="sheetTitle" class="slide-h2" style="font-size:17px;">Ofertas</h2>
+          <div class="slide-caption" style="font-size:12px;">Toca una oferta para ver tu encaje</div>
+        </div>
+        <button id="closeSheetBtn" type="button" class="icon-btn" style="width:38px;height:38px;" aria-label="Cerrar"></button>
       </div>
-      <div class="card" style="margin-top:12px">
-        <h2>Búsquedas guardadas</h2>
-        <input id="ssname" type="text" placeholder="Nombre (p. ej. AI Engineer)">
-        <input id="ssquery" type="text" placeholder="Query (p. ej. ai engineer remote)">
-        <button onclick="saveSearch()">💾 Guardar búsqueda</button>
-        <div id="sslist"><small class="mut">sin búsquedas</small></div>
-      </div>
-      <div class="card" style="margin-top:12px">
-        <h2>Telegram</h2>
-        <small class="mut" id="tgstatus">comprobando…</small>
-        <button onclick="telegramTest()">📩 Enviar mensaje de prueba</button>
-        <small class="mut" id="tgresult" style="display:block;margin:-4px 0 8px"></small>
-        <small class="mut">Setup: ver TELEGRAM.md (bot con @BotFather + chat_id + .env). El ciclo corre cada 4 h con la Tarea Programada.</small>
-      </div>
-      <div class="card" style="margin-top:12px">
-        <h2>Cuentas / proveedores</h2>
-        <div id="auth"><small class="mut">cargando…</small></div>
-        <small class="mut" style="display:block;margin-top:8px">
-          <button class="ghost" onclick="providerLogin()">Conectar proveedor (OAuth/API)</button>
-          <small class="mut">Abre el asistente oficial de opencode en una terminal nueva. Ahí eliges proveedor y método de login.</small>
-        </small>
-      </div>
-      <div class="card" style="margin-top:12px">
-        <h2>Historial</h2>
-        <div id="joblist"><small class="mut">sin trabajos</small></div>
-      </div>
+      <div id="sheetBody" class="sheet-body"></div>
     </section>
-    <section id="s-tracker"><div class="card"><h2>Tracker</h2><div id="tracker">…</div></div></section>
-    <section id="s-offers">
-      <div class="card">
-        <h2>Ofertas</h2>
-        <div class="filters">
-          <input id="ofsearch" type="text" placeholder="Buscar puesto, empresa o skill" oninput="renderOffers()">
-          <select id="ofportal" onchange="renderOffers()">
-            <option value="">Todos los canales</option>
-            <option value="freehire-search">freehire</option>
-            <option value="linkedin-search">linkedin</option>
-            <option value="ats">ATS boards</option>
-          </select>
-          <label><input id="ofremote" type="checkbox" onchange="renderOffers()"> solo remoto</label>
+
+    <!-- Cajón lateral de Ajustes (oculta la complejidad técnica) -->
+    <div id="settingsOverlay" class="drawer-overlay" role="dialog" aria-modal="true" aria-label="Ajustes">
+      <aside class="drawer-panel">
+        <div style="display:flex; align-items:center; justify-content:space-between;">
+          <h2 class="slide-h2">Ajustes</h2>
+          <button id="closeDrawerBtn" type="button" class="icon-btn" style="width:40px;height:40px;" aria-label="Cerrar ajustes"></button>
         </div>
-        <div id="offers" class="scroll">…</div>
-      </div>
-    </section>
-    <section id="s-report"><div class="card"><h2>Informe</h2><div id="report">…</div></div></section>
-    <section id="s-profile">
-      <div class="card">
-        <h2>Perfil</h2>
-        <small class="mut" id="profilegate">…</small>
-        <div class="grid2">
-          <input id="pfname" type="text" placeholder="Nombre completo">
-          <input id="pfemail" type="text" placeholder="Email">
-          <input id="pfcity" type="text" placeholder="Ciudad">
-          <input id="pfcountry" type="text" placeholder="País">
-          <input id="pfphone" type="text" placeholder="Teléfono">
-          <input id="pflinkedin" type="text" placeholder="LinkedIn URL">
-          <input id="pfgithub" type="text" placeholder="GitHub URL">
-          <input id="pfstatus" type="text" placeholder="Estado (p. ej. empleado, disponible)">
-          <input id="pfcvlang" type="text" placeholder="Idioma del CV (p. ej. English)">
-          <input id="pfconstraints" type="text" placeholder="Restricciones (p. ej. remoto desde España)">
-          <input id="pfheadline" type="text" placeholder="Titular de LinkedIn">
-        </div>
-        <small class="mut" style="display:block;margin:10px 0 4px">Idiomas (con nivel) — la tabla que decide qué ofertas se descartan</small>
-        <div id="pflangs"></div>
-        <button class="ghost" onclick="addProfileLang()">+ Añadir idioma</button>
-        <small class="mut" style="display:block;margin:10px 0 4px">Competencias</small>
-        <div class="grid2">
-          <input id="pfsk1" type="text" placeholder="Primarias (p. ej. Python, C)">
-          <input id="pfsk2" type="text" placeholder="Secundarias">
-          <input id="pfsk3" type="text" placeholder="Dominio (p. ej. radar, defensa)">
-          <input id="pfsk4" type="text" placeholder="Herramientas (p. ej. DOORS, MATLAB)">
-        </div>
-        <small class="mut" style="display:block;margin:10px 0 4px">Un elemento por línea</small>
-        <input id="pfexcites" type="text" placeholder="Qué te engancha (objetivo, tipo de trabajo ideal)">
-        <input id="pfsectors" type="text" placeholder="Sectores objetivo">
-        <input id="pfdeal" type="text" placeholder="Deal-breakers (no idiomas: van aparte)">
-        <div style="margin-top:10px">
-          <button onclick="saveProfile()">💾 Guardar perfil</button>
-          <small class="mut" id="profilemsg" style="display:block;margin-top:6px"></small>
-        </div>
-      </div>
-    </section>
-    <section id="s-portals">
-      <div class="card">
-        <h2>Fuentes de ofertas</h2>
-        <small class="mut">Catálogo de portales. Activa o desactiva cada uno y prueba qué devuelve sin lanzar una búsqueda completa.</small>
-        <div id="portals" class="scroll">…</div>
-        <div class="filters" style="margin-top:10px">
-          <input id="pvquery" type="text" placeholder="Prueba: p. ej. radar engineer" value="radar engineer">
-          <button class="ghost" onclick="previewPortals()">👁 Probar fuentes</button>
-        </div>
-        <div id="portalpreview" class="scroll">…</div>
-      </div>
-    </section>
-  </div>
-  <div class="card">
-    <h2 id="chatTitle">Conversación</h2>
-    <div id="chat"><small class="mut">Lanza una acción para ver el progreso aquí.</small></div>
-    <div id="answerRow">
-      <input id="answer" type="text" placeholder="Responder al agente…" disabled>
-      <button id="sendBtn" onclick="sendAnswer()" disabled>Enviar</button>
+        <div id="drawerBody" style="display:flex; flex-direction:column; gap:12px;"></div>
+      </aside>
     </div>
+
+    <input id="hiddenCvInput" type="file" accept=".pdf,application/pdf" style="display:none;" />
+    <div id="toastPill" class="toast-pill" role="status" aria-live="polite"></div>
   </div>
-</main>
-<script>
-let jobs = [], active = null, offset = 0, pollTimer = null;
 
-async function api(path, opts) {
-  const r = await fetch(path, opts);
-  if (!r.ok) {
-    let msg = await r.text();
-    try { const j = JSON.parse(msg); if (j.error) msg = j.error; } catch(e) {}
-    throw new Error(msg);
-  }
-  return r.json();
-}
-function esc(s) {
-  return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-}
-function safeUrl(u) {
-  return /^https?:\/\//i.test(u || '') ? u : '#';
-}
-function show(name) {
-  document.querySelectorAll('section').forEach(s => s.classList.remove('on'));
-  document.getElementById('s-' + name).classList.add('on');
-  if (name === 'tracker') loadTracker();
-  if (name === 'offers') loadOffers();
-  if (name === 'report') loadReport();
-  if (name === 'profile') loadProfile();
-  if (name === 'portals') loadPortals();
-}
-
-// ------------------------------------------------------------------ perfil
-
-const LEVELS = ['Nativo','A1','A2','B1','B2','C1','C2','Profesional','Fluido'];
-function addProfileLang(language, level, notes) {
-  const box = document.getElementById('pflangs');
-  const row = document.createElement('div');
-  row.className = 'langrow';
-  const lang = document.createElement('input');
-  lang.type = 'text'; lang.className = 'plang'; lang.placeholder = 'Idioma'; lang.value = language || '';
-  const lvl = document.createElement('select'); lvl.className = 'plevel';
-  LEVELS.forEach(l => { const o = document.createElement('option'); o.value = l; o.textContent = l; lvl.appendChild(o); });
-  lvl.value = level || 'B2';
-  const note = document.createElement('input');
-  note.type = 'text'; note.className = 'pnote'; note.placeholder = 'Notas'; note.value = notes || '';
-  const del = document.createElement('button');
-  del.className = 'ghost'; del.textContent = '✕'; del.style.width = 'auto';
-  del.onclick = () => row.remove();
-  row.appendChild(lang); row.appendChild(lvl); row.appendChild(note); row.appendChild(del);
-  box.appendChild(row);
-}
-async function loadProfile() {
-  try {
-    const r = await api('/api/profile');
-    const p = r.profile || {};
-    const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v || ''; };
-    set('pfname', p.name); set('pfemail', p.email); set('pfcity', p.city);
-    set('pfcountry', p.country); set('pfphone', p.phone); set('pflinkedin', p.linkedin);
-    set('pfgithub', p.github); set('pfstatus', p.status); set('pfcvlang', p.cv_language);
-    set('pfconstraints', p.constraints); set('pfheadline', p.linkedin_headline);
-    set('pfsk1', p.skills && p.skills.primary); set('pfsk2', p.skills && p.skills.secondary);
-    set('pfsk3', p.skills && p.skills.domain); set('pfsk4', p.skills && p.skills.software);
-    set('pfexcites', (p.excites || []).join('\n')); set('pfsectors', (p.sectors || []).join('\n')); set('pfdeal', (p.deal_breakers || []).join('\n'));
-    const box = document.getElementById('pflangs');
-    box.innerHTML = '';
-    (p.languages || []).forEach(l => addProfileLang(l.language, l.level, l.notes));
-    renderGate(r.gate);
-  } catch(e) {
-    document.getElementById('profilegate').textContent = 'error: ' + e.message;
-  }
-}
-function renderGate(gate) {
-  const el = document.getElementById('profilegate');
-  if (!gate) { el.textContent = ''; return; }
-  el.innerHTML = gate.ok
-    ? '<span class="badge high">perfil listo</span> el framework ya puede evaluar ofertas.'
-    : '<span class="badge low">perfil incompleto</span> falta: ' + esc((gate.missing || []).join(', '));
-}
-async function saveProfile() {
-  const msg = document.getElementById('profilemsg');
-  const lines = id => (document.getElementById(id).value || '').split('\n').map(s => s.trim()).filter(Boolean);
-  const payload = {
-    name: document.getElementById('pfname').value.trim(),
-    email: document.getElementById('pfemail').value.trim(),
-    city: document.getElementById('pfcity').value.trim(),
-    country: document.getElementById('pfcountry').value.trim(),
-    phone: document.getElementById('pfphone').value.trim(),
-    linkedin: document.getElementById('pflinkedin').value.trim(),
-    github: document.getElementById('pfgithub').value.trim(),
-    status: document.getElementById('pfstatus').value.trim(),
-    cv_language: document.getElementById('pfcvlang').value.trim(),
-    constraints: document.getElementById('pfconstraints').value.trim(),
-    linkedin_headline: document.getElementById('pfheadline').value.trim(),
-    skills: {
-      primary: document.getElementById('pfsk1').value.trim(),
-      secondary: document.getElementById('pfsk2').value.trim(),
-      domain: document.getElementById('pfsk3').value.trim(),
-      software: document.getElementById('pfsk4').value.trim()
-    },
-    languages: [...document.querySelectorAll('#pflangs .langrow')].map(r => ({
-      language: r.querySelector('.plang').value.trim(),
-      level: r.querySelector('.plevel').value,
-      notes: r.querySelector('.pnote').value.trim()
-    })).filter(l => l.language),
-    excites: lines('pfexcites'),
-    sectors: lines('pfsectors'),
-    deal_breakers: lines('pfdeal')
-  };
-  msg.textContent = 'Guardando…';
-  try {
-    const r = await api('/api/profile', {method:'POST',
-      headers:{'Content-Type':'application/json'},
-      body: JSON.stringify(payload)});
-    renderGate(r.gate);
-    msg.textContent = 'Guardado en ' + (r.written || []).join(' y ') + '.';
-  } catch(e) {
-    msg.textContent = 'error: ' + e.message;
-  }
-}
-
-// ------------------------------------------------------------------ fuentes
-
-async function loadPortals() {
-  const box = document.getElementById('portals');
-  try {
-    const r = await api('/api/portals');
-    const portals = r.portals || [];
-    if (!portals.length) { box.innerHTML = '<small class="mut">Sin fuentes en el catálogo.</small>'; return; }
-    box.innerHTML = '<table><tr><th>Fuente</th><th>Tipo</th><th>Dirección</th><th>Activa</th></tr>' +
-      portals.map(p => `<tr>
-        <td>${esc(p.name)}</td>
-        <td><small class="mut">${esc(p.type)}</small></td>
-        <td><small class="mut">${esc(p.url)}</small></td>
-        <td><input type="checkbox" ${p.enabled ? 'checked' : ''} onchange="togglePortal('${esc(p.id)}', this.checked)"></td>
-      </tr>`).join('') + '</table>';
-  } catch(e) { box.textContent = 'error: ' + e.message; }
-}
-async function togglePortal(id, enabled) {
-  try {
-    await api('/api/portals', {method:'POST',
-      headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({id, enabled})});
-  } catch(e) { alert('No se pudo cambiar la fuente: ' + e.message); loadPortals(); }
-}
-async function previewPortals() {
-  const box = document.getElementById('portalpreview');
-  box.innerHTML = '<small class="mut">consultando…</small>';
-  try {
-    const r = await api('/api/portals/preview', {method:'POST',
-      headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({query: document.getElementById('pvquery').value.trim(), limit: 5})});
-    const offers = r.offers || [];
-    const errs = r.errors || [];
-    let html = '';
-    if (errs.length) html += '<small class="mut">fallos: ' + esc(errs.join(' · ')) + '</small>';
-    if (!offers.length) { box.innerHTML = html + '<small class="mut">Ninguna oferta con esa consulta.</small>'; return; }
-    box.innerHTML = html + '<table><tr><th>Fuente</th><th>Puesto</th><th>Empresa</th><th>Ubicación</th><th>Remoto</th><th>Fecha</th></tr>' +
-      offers.map(o => `<tr><td><small class="mut">${esc(o.source)}</small></td>
-        <td>${esc(o.title)}</td><td>${esc(o.company || '')}</td>
-        <td>${esc(o.location || '')}</td>
-        <td>${o.remote === true ? 'sí' : (o.remote === false ? 'no' : '?')}</td>
-        <td><small class="mut">${esc(o.posted_date || '')}</small></td></tr>`).join('') + '</table>';
-  } catch(e) { box.textContent = 'error: ' + e.message; }
-}
-const CV_LEVELS = ['Nativo','A1','A2','B1','B2','C1','C2','Profesional'];
-function addLangRow() {
-  const box = document.getElementById('cvlangs');
-  const row = document.createElement('div');
-  row.style.cssText = 'display:flex;gap:8px;margin-bottom:8px';
-  const lang = document.createElement('input');
-  lang.type = 'text'; lang.placeholder = 'Idioma (p. ej. Inglés)'; lang.className = 'cvlang';
-  const lvl = document.createElement('select'); lvl.className = 'cvlevel';
-  CV_LEVELS.forEach(l => { const o = document.createElement('option'); o.value = l; o.textContent = l; lvl.appendChild(o); });
-  row.appendChild(lang); row.appendChild(lvl); box.appendChild(row);
-}
-async function uploadCV() {
-  const st = document.getElementById('cvstatus');
-  const f = document.getElementById('cvfile').files[0];
-  if (!f) { st.textContent = 'Elige un PDF primero.'; return; }
-  if (!/\.pdf$/i.test(f.name)) { st.textContent = 'Solo PDF.'; return; }
-  if (f.size > 10 * 1024 * 1024) { st.textContent = 'El PDF supera 10 MB.'; return; }
-  const langs = [...document.querySelectorAll('#cvlangs > div')].map(r => ({
-    lang: r.querySelector('.cvlang').value.trim(),
-    level: r.querySelector('.cvlevel').value
-  })).filter(x => x.lang);
-  const dataUrl = await new Promise((res, rej) => {
-    const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(f);
-  });
-  st.textContent = 'Subiendo y lanzando /setup…';
-  const payload = {filename: f.name,
-    data_b64: String(dataUrl).split(',')[1] || '',
-    languages: langs,
-    workMode: document.getElementById('cvworkmode').value,
-    location: document.getElementById('cvlocation').value.trim(),
-    notes: document.getElementById('cvnotes').value.trim()};
-  try {
-    const meta = await api('/api/upload-cv', {method:'POST',
-      headers:{'Content-Type':'application/json'},
-      body: JSON.stringify(payload)});
-    st.textContent = 'CV guardado en ' + meta.saved + '. /setup en marcha.';
-    if (meta.job) select(meta.job.id);
-    refreshJobs();
-  } catch(e) {
-    if (/Ya existe/.test(e.message) && confirm(e.message + ' ¿Sobrescribir y continuar?')) {
-      payload.overwrite = true;
-      try {
-        const meta = await api('/api/upload-cv', {method:'POST',
-          headers:{'Content-Type':'application/json'},
-          body: JSON.stringify(payload)});
-        st.textContent = 'CV guardado en ' + meta.saved + '. /setup en marcha.';
-        if (meta.job) select(meta.job.id);
-        refreshJobs();
-        return;
-      } catch(e2) { st.textContent = 'Error: ' + e2.message; return; }
-    }
-    st.textContent = 'Error: ' + e.message;
-  }
-}
-async function loadSavedSearches() {
-  const box = document.getElementById('sslist');
-  try {
-    const r = await api('/api/saved-searches');
-    if (!r.searches.length) { box.innerHTML = '<small class="mut">sin búsquedas</small>'; return; }
-    box.innerHTML = r.searches.map(s =>
-      `<div class="job"><b>${esc(s.name)}</b> <small class="mut">${esc(s.query)}</small>
-       <div style="margin-top:4px">
-         <button class="ghost" style="width:auto" onclick="toggleSearch('${esc(s.id)}',${!s.enabled})">${s.enabled ? '⏸ pausar' : '▶ activar'}</button>
-         <button class="ghost" style="width:auto" onclick="deleteSearch('${esc(s.id)}')">🗑 borrar</button>
-         ${s.last_run ? `<small class="mut">último ciclo: ${esc(s.last_run)}</small>` : '<small class="mut">sin ciclos aún</small>'}
-       </div></div>`).join('');
-  } catch(e) { box.innerHTML = '<small class="mut">error: ' + esc(e.message) + '</small>'; }
-}
-async function saveSearch() {
-  const name = document.getElementById('ssname').value.trim();
-  const query = document.getElementById('ssquery').value.trim();
-  if (!name || !query) { alert('Nombre y query son obligatorios'); return; }
-  try {
-    await api('/api/saved-searches', {method:'POST',
-      headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({name, query})});
-    document.getElementById('ssname').value = '';
-    document.getElementById('ssquery').value = '';
-    loadSavedSearches();
-  } catch(e) { alert('No se pudo guardar: ' + e.message); }
-}
-async function toggleSearch(id, enabled) {
-  await api('/api/saved-searches/toggle', {method:'POST',
-    headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({id, enabled})});
-  loadSavedSearches();
-}
-async function deleteSearch(id) {
-  if (!confirm('¿Borrar esta búsqueda guardada?')) return;
-  await api('/api/saved-searches/delete', {method:'POST',
-    headers:{'Content-Type':'application/json'}, body: JSON.stringify({id})});
-  loadSavedSearches();
-}
-async function loadTelegram() {
-  try {
-    const r = await api('/api/telegram/status');
-    document.getElementById('tgstatus').textContent =
-      r.configured ? '✅ configurado' : '⚠️ sin configurar (ver TELEGRAM.md)';
-  } catch(e) { document.getElementById('tgstatus').textContent = 'error'; }
-}
-async function telegramTest() {
-  const out = document.getElementById('tgresult');
-  out.textContent = 'enviando…';
-  try {
-    const r = await api('/api/telegram-test', {method:'POST'});
-    out.textContent = r.ok ? '✅ enviado — revisa tu Telegram' : '⚠️ ' + r.error;
-  } catch(e) { out.textContent = 'error: ' + e.message; }
-}
-async function launch(command) {
-  const args = command === 'apply' ? document.getElementById('url').value.trim() : '';
-  if (command === 'apply' && !args) { alert('Pega la URL del puesto primero'); return; }
-  const model = document.getElementById('model').value.trim() || null;
-  const meta = await api('/api/jobs', {method:'POST',
-    headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({command, args, model})});
-  select(meta.id);
-  refreshJobs();
-}
-async function loadModels() {
-  const sel = document.getElementById('modelList');
-  const input = document.getElementById('model');
-  if (sel.dataset.loaded) return;
-  sel.dataset.loaded = '1';
-  try {
-    const s = await api('/api/settings');
-    const r = await api('/api/models');
-    for (const model of r.models) {
-      const option = document.createElement('option');
-      option.value = model; option.textContent = model; sel.appendChild(option);
-    }
-    input.value = s.model || r.models[0] || '';
-    if (input.value && r.models.includes(input.value)) sel.value = input.value;
-    document.getElementById('modelnote').textContent =
-      'Predeterminado: ' + (s.model || 'modelo de opencode.json');
-  } catch(e) { document.getElementById('modelnote').textContent = 'no se pudieron cargar los modelos'; }
-}
-function chooseModel() {
-  const selected = document.getElementById('modelList').value;
-  if (selected) document.getElementById('model').value = selected;
-}
-async function launchWithUrl(command, given) {
-  // Commands that take a subject rather than a URL (a company, a title):
-  // reuse the same field, since a company name is also a valid argument shape.
-  const inp = document.getElementById('url');
-  const args = (given || inp.value || '').trim();
-  if (!args) { alert('Escribe el argumento (por ejemplo la empresa) y pulsa de nuevo'); return; }
-  if (!given) inp.value = '';
-  const meta = await api('/api/jobs', {method:'POST',
-    headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({command, args, model: document.getElementById('model').value.trim() || null})});
-  select(meta.id);
-  refreshJobs();
-}
-async function saveModel() {
-  const model = document.getElementById('model').value.trim();
-  try {
-    const s = await api('/api/settings', {method:'POST',
-      headers:{'Content-Type':'application/json'}, body: JSON.stringify({model})});
-    document.getElementById('modelnote').textContent =
-      'Predeterminado: ' + (s.model || 'modelo de opencode.json');
-  } catch(e) { document.getElementById('modelnote').textContent = 'No se pudo guardar: ' + e.message; }
-}
-async function providerLogin() {
-  try {
-    await api('/api/auth/login', {method:'POST'});
-    document.getElementById('auth').textContent = 'Asistente abierto en una terminal nueva. Completa allí el login y actualiza esta página.';
-    setTimeout(loadAuth, 5000);
-  } catch(e) { document.getElementById('auth').textContent = 'No se pudo abrir el asistente: ' + e.message; }
-}
-async function loadAuth() {
-  const box = document.getElementById('auth');
-  try {
-    const a = await api('/api/auth');
-    const line = (a.raw || '').trim().split('\n')[0] || '';
-    box.innerHTML = '<small class="mut">' + esc(line || 'sin datos') + '</small>' +
-      '<pre style="white-space:pre-wrap;font-size:12px;max-height:140px;overflow:auto">' +
-      esc(a.raw || '') + '</pre>';
-  } catch(e) { box.textContent = 'error: ' + e.message; }
-}
-async function refreshJobs() {
-  try {
-    jobs = await api('/api/jobs');
-    document.getElementById('conn').textContent = 'conectado';
-  } catch(e) { document.getElementById('conn').textContent = 'sin conexión'; return; }
-  const box = document.getElementById('joblist');
-  if (!jobs.length) { box.innerHTML = '<small class="mut">sin trabajos</small>'; return; }
-  box.innerHTML = jobs.map(j =>
-    `<div class="job${j.id===active?' sel':''}" onclick="select('${esc(j.id)}')">
-       <span class="dot ${esc(j.status)}"></span><b>/${esc(j.command)}</b>
-       <div class="t">${new Date(j.created*1000).toLocaleString()} · ${esc(j.status)}</div>
-     </div>`).join('');
-}
-function select(id) {
-  active = id; offset = 0;
-  document.getElementById('chat').innerHTML = '';
-  const j = jobs.find(x => x.id === id);
-  document.getElementById('chatTitle').textContent = j ? `/${j.command} — ${j.status}` : 'Conversación';
-  pollLog();
-  clearInterval(pollTimer); pollTimer = setInterval(pollLog, 1500);
-}
-function addItem(it) {
-  const chat = document.getElementById('chat');
-  const d = document.createElement(it.kind === 'text' ? 'div' : 'div');
-  if (it.kind === 'text') { d.className = 'msg'; d.textContent = it.text; }
-  else if (it.kind === 'meta') { d.className = 'meta'; d.textContent = '⚙ ' + it.text; }
-  else if (it.kind === 'chip') { d.className = 'chip'; d.textContent = '▸ ' + it.label + (it.detail ? ' — ' + it.detail : ''); }
-  else { d.className = 'chip'; d.textContent = it.text; }
-  chat.appendChild(d); chat.scrollTop = chat.scrollHeight;
-}
-async function pollLog() {
-  if (!active) return;
-  try {
-    const r = await api(`/api/jobs/${active}/log?offset=${offset}`);
-    offset = r.offset;
-    (r.items || []).forEach(addItem);
-    const canAnswer = !r.running && r.session_id;
-    document.getElementById('answer').disabled = !canAnswer;
-    document.getElementById('sendBtn').disabled = !canAnswer;
-    const j = jobs.find(x => x.id === active);
-    if (j && j.status !== r.status) { j.status = r.status; refreshJobs();
-      document.getElementById('chatTitle').textContent = `/${j.command} — ${r.status}`; }
-  } catch(e) { /* reintentar */ }
-}
-async function sendAnswer() {
-  const inp = document.getElementById('answer');
-  const text = inp.value.trim(); if (!text || !active) return;
-  inp.value = ''; inp.disabled = true; document.getElementById('sendBtn').disabled = true;
-  const d = document.createElement('div'); d.className = 'msg';
-  d.style.borderLeft = '3px solid var(--acc)';
-  d.textContent = '🧑 ' + text;
-  const chat = document.getElementById('chat'); chat.appendChild(d); chat.scrollTop = chat.scrollHeight;
-  await api(`/api/jobs/${active}/answer`, {method:'POST',
-    headers:{'Content-Type':'application/json'}, body: JSON.stringify({text})});
-  refreshJobs(); pollLog();
-}
-let offers = [], profileSkills = new Set();
-async function loadOffers() {
-  try {
-    const r = await api('/api/offers');
-    if (r.empty || !r.offers.length) {
-      document.getElementById('offers').innerHTML = '<small class="mut">Sin ofertas — lanza «Buscar empleos».</small>';
-      return;
-    }
-    offers = r.offers;
-    try { profileSkills = new Set((await api('/api/profile-skills')).skills.map(s => s.toLowerCase())); }
-    catch(e) { profileSkills = new Set(); }
-    renderOffers();
-  } catch(e) { document.getElementById('offers').textContent = 'error: ' + e.message; }
-}
-function renderOffers() {
-  const box = document.getElementById('offers');
-  const q = (document.getElementById('ofsearch').value || '').trim().toLowerCase();
-  const portal = document.getElementById('ofportal').value;
-  const onlyRemote = document.getElementById('ofremote').checked;
-  const rows = offers.filter(o => {
-    if (onlyRemote && !o.remote) return false;
-    if (portal) {
-      const p = o.portal || '';
-      if (portal === 'ats' ? !/greenhouse|lever|ashby|workable|smartrecruiters|workday/i.test(p) : p !== portal) return false;
-    }
-    if (!q) return true;
-    const hay = [o.title, o.company, o.location, (o.skills || []).join(' ')].join(' ').toLowerCase();
-    return hay.includes(q);
-  });
-  if (!rows.length) { box.innerHTML = '<small class="mut">Ninguna oferta con esos filtros.</small>'; return; }
-  box.innerHTML = '<table><tr><th>Fit</th><th>Puesto</th><th>Empresa</th><th>Ubicación</th><th>Score</th><th>Skills</th><th>Estado</th><th>Acciones</th></tr>' +
-    rows.map(o => {
-      const skills = o.skills || [];
-      let cell = '–';
-      if (skills.length && profileSkills.size) {
-        const m = skills.filter(s => profileSkills.has(String(s).toLowerCase()));
-        const x = skills.filter(s => !profileSkills.has(String(s).toLowerCase()));
-        cell = m.map(s => `<span class="badge high">${esc(s)}</span>`).join(' ') +
-          (x.length ? ' ' + x.map(s => `<span class="badge low">${esc(s)}</span>`).join(' ') : '');
-      } else if (skills.length) {
-        cell = '<small class="mut">completa /setup para ver match</small>';
-      }
-      const loc = o.location || '<small class="mut">–</small>';
-      const remote = o.remote ? '<span class="badge high">remoto</span>' : '';
-      const url = o.url ? safeUrl(o.url) : '';
-      return `<tr><td><span class="badge ${esc(o.fit)||''}">${esc(o.fit)||'–'}</span></td>
-        <td>${esc(o.title)}</td><td>${esc(o.company)}</td>
-        <td>${esc(loc)} ${remote}</td>
-        <td>${o.rank_score ?? '–'}</td><td>${cell}</td><td>${esc(o.status)}</td>
-        <td>${url ? `<a href="${esc(url)}" target="_blank">ver</a>` : ''}
-            <button class="ghost" style="width:auto;margin:0;padding:3px 8px;font-size:12px"
-              onclick="applyOffer('${esc(o.url || '')}')">✍️ aplicar</button></td></tr>`;
-    }).join('') + '</table>';
-}
-async function applyOffer(url) {
-  if (!url) { alert('Esta oferta no tiene URL — pega el texto de la oferta en el campo de arriba.'); return; }
-  await launchWithUrl('apply', url);
-}
-async function loadTracker() {
-  const box = document.getElementById('tracker');
-  try {
-    const r = await api('/api/tracker');
-    if (r.empty || !r.rows.length) { box.innerHTML = '<small class="mut">Sin tracker todavía — ejecuta /setup primero.</small>'; return; }
-    const cols = Object.keys(r.rows[0]);
-    box.innerHTML = '<div class="scroll"><table><tr>' + cols.map(c=>`<th>${esc(c)}</th>`).join('') + '</tr>' +
-      r.rows.map(row => '<tr>' + cols.map(c => `<td>${cell(row, c)}</td>`).join('') + '</tr>').join('') + '</table></div>';
-  } catch(e) { box.textContent = 'error: ' + e.message; }
-}
-function cell(row, c) {
-  const v = row[c] ?? '';
-  if (c === 'cv_file' || c === 'cover_letter_file') {
-    if (!v) return '';
-    return `<a class="doclink" href="/api/document?path=${encodeURIComponent(v)}" target="_blank">📄 ${esc(v.split('/').pop())}</a>`;
-  }
-  return esc(v);
-}
-async function loadReport() {
-  const box = document.getElementById('report');
-  try {
-    const r = await api('/api/report');
-    box.innerHTML = r.exists
-      ? '<a href="/report" target="_blank">Abrir application-dashboard.html ↗</a>'
-      : '<small class="mut">Sin informe — pulsa «Generar informe».</small>';
-  } catch(e) { box.textContent = 'error: ' + e.message; }
-}
-document.getElementById('answer').addEventListener('keydown', e => { if (e.key === 'Enter') sendAnswer(); });
-addLangRow();
-loadSavedSearches();
-loadTelegram();
-loadModels(); loadAuth();
-refreshJobs(); setInterval(refreshJobs, 5000); setInterval(loadAuth, 15000);
-</script>
+  <script src="vendor/leaflet.js"></script>
+  <script src="vendor/leaflet.markercluster.js"></script>
+  <script src="mobile-config.js"></script>
+  <script src="journey-machine.js"></script>
+  <script src="easont-icons.js"></script>
+  <script src="leaflet-map.js"></script>
+  <script src="slides-app.js"></script>
 </body>
 </html>

@@ -273,13 +273,18 @@ def main(argv=None):
     parser.add_argument("--days", type=int, default=DEFAULT_LOOKBACK_DAYS,
                         help="lookback for --triage, in days (default %d)"
                              % DEFAULT_LOOKBACK_DAYS)
+    parser.add_argument("--today", default=None,
+                        help="reference date (YYYY-MM-DD) for deterministic triage")
     args = parser.parse_args(argv)
 
     if args.triage:
         if args.days < 1:
             parser.error("--days must be >= 1")
+        ref_today = parse_date(args.today) if args.today else None
+        if args.today and ref_today is None:
+            parser.error(f"invalid --today date: {args.today}")
         rows, _skipped = load_rows(args.tracker)
-        result = triage(rows, args.days)
+        result = triage(rows, args.days, today=ref_today)
         print(json.dumps(result, indent=2, ensure_ascii=False) if args.json
               else format_report(result))
         return 0

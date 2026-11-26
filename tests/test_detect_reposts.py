@@ -256,5 +256,18 @@ class TestRealStateFile(unittest.TestCase):
         self.assertEqual(result["total"], len(dr.load_entries(path)))
 
 
+class TestFingerprints(unittest.TestCase):
+    def test_role_fingerprint_collapses_levels_and_corp_suffixes(self):
+        fp1 = dr.role_fingerprint("Acme S.L.", "Senior Backend Engineer III (Req #442)", "remote-spain")
+        fp2 = dr.role_fingerprint("Acme Technologies Inc.", "Senior Backend Engineer", "remote-spain")
+        self.assertEqual(fp1, fp2)
+
+    def test_exact_fingerprint_differs_across_ids(self):
+        self.assertNotEqual(
+            dr.exact_fingerprint("greenhouse", "acme", "101"),
+            dr.exact_fingerprint("greenhouse", "acme", "102"),
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,23 @@
+{
+  "name": "autojob-mobile",
+  "version": "1.0.0",
+  "description": "AutoJob Mobile App for Android and iOS",
+  "private": true,
+  "scripts": {
+    "bundle": "python ../tools/bundle_mobile.py",
+    "cap": "cap",
+    "sync": "npm run bundle && npx cap sync",
+    "open:android": "npx cap open android",
+    "open:ios": "npx cap open ios",
+    "build:android": "npm run sync && npx cap build android"
+  },
+  "dependencies": {
+    "@capacitor/android": "^8.0.0",
+    "@capacitor/cli": "^8.0.0",
+    "@capacitor/core": "^8.0.0",
+    "@capacitor/ios": "^8.0.0"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2"
+  }
+}

@@ -33,6 +33,7 @@ Exit 0 always when the file parses, 1 on a usage or read error.
 """
 
 import argparse
+import hashlib
 import json
 import re
 import sys
@@ -98,6 +99,9 @@ def _role_tokens(title):
         "aalborg", "esbjerg", "malmoe", "malmo", "goteborg", "gothenburg",
         "stockholm", "oslo", "helsinki", "bergen", "trondheim", "billund",
         "dansk", "danish", "dane", "skandinav", "nordic", "baltic",
+        "spain", "espana", "madrid", "barcelona", "vigo", "valencia",
+        "sevilla", "bilbao", "malaga", "remoto", "hibrido", "presencial",
+        "eur", "usd",
     }
     return [t for t in normalize(title).split() if t not in noise and len(t) > 2]
 
@@ -122,11 +126,41 @@ def role_signature(title):
     return " ".join(tokens)
 
 
+_LEVEL_NOISE_RE = re.compile(r"\b(?:i{1,3}|iv|v|vi|[1-5]|l[3-8]|e[3-8])\b", re.IGNORECASE)
+_REQ_NOISE_RE = re.compile(r"\b(?:req(?:uisition)?\s*#?\s*\d+|job\s*id\s*:?\s*\d+)\b", re.IGNORECASE)
+_CORP_NOISE_RE = re.compile(
+    r"\b(?:inc|llc|ltd|limited|corp|corporation|co|company|technologies|technology|labs|holdings|group|s\s*l\s*u?|s\s*a)\b",
+    re.IGNORECASE,
+)
+
+
+def exact_fingerprint(source, board, external_id):
+    """Short stable hash identifying one exact posting on one board."""
+    raw = f"{source or ''}|{board or ''}|{external_id or ''}".lower()
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
+
+
+def role_fingerprint(company, title, location_class=""):
+    """Short stable hash identifying the same role across reposts and boards."""
+    comp_raw = str(company or "").replace(".", "")
+    comp = _CORP_NOISE_RE.sub(" ", normalize(comp_raw)).replace(" ", "")
+    cleaned_title = _REQ_NOISE_RE.sub(" ", str(title or ""))
+    cleaned_title = _LEVEL_NOISE_RE.sub(" ", normalize(cleaned_title))
+    sig = " ".join(sorted(set(t for t in cleaned_title.split() if len(t) > 1)))
+    raw = f"{comp}|{sig}|{normalize(location_class)}"
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
+
+
 def _parse_date(value):
     """Return a date, or None. Never guesses a format it did not recognise."""
     if not value:
         return None
     text = str(value).strip()[:10]
+    if len(text) == 10 and text[4] == "-" and text[7] == "-":
+        try:
+            return date.fromisoformat(text)
+        except ValueError:
+            pass
     for fmt in ("%Y-%m-%d", "%Y/%m/%d", "%d-%m-%Y", "%d/%m/%Y"):
         try:
             return datetime.strptime(text, fmt).date()
@@ -249,6 +283,50 @@ def _same_id(items):
     """
     ids = [i["id"] for i in items]
     return bool(ids) and all(ids) and len(set(ids)) == 1
+
+
+def evaluate_ghost_signal(entry, occurrences=1, today=None):
+    """Return transparent ghost-job risk signal with concrete observable evidence.
+
+    Clean-room adaptation of freehire's ghost-job signal: never judges an employer,
+    only reports age and repost multiplicity with explicit evidence text.
+    """
+    if not isinstance(entry, dict):
+        return {"level": "none", "age_days": None, "occurrences": 1, "evidence": ""}
+    ref = today or date.today()
+    posted = _entry_date(entry, "posted_date", "date")
+    first_seen = _entry_date(entry, "first_seen")
+    anchor = posted or first_seen
+    age_days = max(0, (ref - anchor).days) if anchor else None
+    occ = max(1, int(occurrences or 1))
+
+    reasons = []
+    level = "none"
+    if occ >= 3:
+        level = "high"
+        reasons.append(f"Republicada {occ} veces")
+    elif occ == 2:
+        level = "watch"
+        reasons.append("Vista en 2 publicaciones")
+
+    if age_days is not None:
+        if age_days >= 45:
+            level = "high"
+            reasons.append(f"abierta desde hace {age_days} días")
+        elif age_days >= 28:
+            if level == "none":
+                level = "watch"
+            reasons.append(f"abierta hace {age_days} días")
+
+    evidence = " · ".join(reasons)
+    if evidence:
+        evidence = evidence[0].upper() + evidence[1:]
+    return {
+        "level": level,
+        "age_days": age_days,
+        "occurrences": occ,
+        "evidence": evidence,
+    }
 
 
 def format_report(result):

@@ -195,8 +195,9 @@ class TestCliTriage(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.path = os.path.join(self.tmp.name, "job_search_tracker.csv")
+        today_str = date.today().isoformat()
         write_tracker(self.path, [application(
-            notes='2026-10-02 gmail-sync: interview ("Invitation to interview - phone screen")')])
+            notes=f'{today_str} gmail-sync: interview ("Invitation to interview - phone screen")')])
 
     def test_json_triage_emits_the_proposal(self):
         proc = subprocess.run(

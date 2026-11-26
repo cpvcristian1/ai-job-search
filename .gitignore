@@ -28,7 +28,16 @@ salary_data.json
 **/job_scraper/notion_sync.json
 **/job_scraper/saved_searches.json
 **/job_scraper/telegram_log.txt
+**/job_scraper/.vector_cache.json
+**/job_scraper/.portal_cache/
+**/job_scraper/spain_salaries_cache.json
+**/job_scraper/.offers_enriched_cache.json
+**/job_scraper/sync_status.json
 **/job_scraper/*.md
+**/job_scraper/favorites.json
+**/job_scraper/trends_daily.jsonl
+**/job_scraper/feedback.jsonl
+**/job_scraper/.ocache.*.tmp
 *_BehavioralReport.pdf
 linkedin_Profile.pdf
 
@@ -92,6 +101,7 @@ job_search_tracker.csv
 
 # ATS board config (/scan): real Greenhouse board tokens - personal, never commit
 ats_portals.json
+profile/*.json
 
 # Gmail sync state (message IDs, subjects - personal data)
 gmail_sync/
@@ -129,3 +139,6 @@ job_scraper/batch_state.tsv
 # Runtime state of the local dashboard: one JSON per run (the command, its
 # output, the exit code). It is a log of this machine, not source.
 .opencode/dashboard/jobs/
+
+# Generated Capacitor web bundle (staged by tools/bundle_mobile.py)
+mobile/www/

@@ -258,6 +258,81 @@ def words_missing_from_source(extracted_text, source_path):
     return missing
 
 
+_FRAGMENT_LINE_RE = re.compile(r"\S\s{4,}\S")
+_GARBLED_CID_RE = re.compile(r"\(cid:\d+\)|\ufffd")
+
+
+def detect_pdf_ats_risks(pdf_path: Path) -> dict:
+    """Inspect a PDF's extractable text layer and metadata for ATS parsing risks.
+
+    Detects image-only PDFs (< 80 extractable chars/page), multi-column/table
+    fragmentation, garbled font encodings ((cid:NNN) / U+FFFD), non-ASCII dashes
+    in date ranges, and the `autojob-cv-v1` metadata marker for round-trip checks.
+    """
+    pdf_path = Path(pdf_path)
+    if not pdf_path.is_file():
+        raise VerificationError(f"PDF does not exist: {pdf_path}")
+
+    has_autojob_metadata = False
+    try:
+        from pypdf import PdfReader
+
+        reader = PdfReader(str(pdf_path))
+        meta = reader.metadata or {}
+        meta_blob = " ".join(str(v) for v in meta.values() if v)
+        has_autojob_metadata = "autojob-cv-v1" in meta_blob.lower()
+    except Exception:
+        pass
+
+    try:
+        extracted_text, pages, extractor = extract_text_layer(pdf_path)
+    except VerificationError:
+        return {
+            "pages": 1,
+            "char_count": 0,
+            "chars_per_page": 0.0,
+            "extractor": "none",
+            "is_image_pdf": True,
+            "has_complex_layout": False,
+            "garbled_tokens": 0,
+            "non_ascii_dates": [],
+            "has_autojob_metadata": has_autojob_metadata,
+            "extracted_text": "",
+        }
+
+    normalized = normalize_text(extracted_text)
+    char_count = len(normalized)
+    safe_pages = max(1, int(pages or 1))
+    chars_per_page = round(char_count / safe_pages, 1)
+    is_image_pdf = chars_per_page < 80.0
+
+    lines = [ln.strip() for ln in extracted_text.splitlines() if ln.strip()]
+    short_lines = sum(1 for ln in lines if len(ln) < 18)
+    wide_gap_lines = sum(1 for ln in lines if _FRAGMENT_LINE_RE.search(ln))
+    short_ratio = (short_lines / len(lines)) if lines else 0.0
+    gap_ratio = (wide_gap_lines / len(lines)) if lines else 0.0
+    garbled_tokens = len(_GARBLED_CID_RE.findall(extracted_text))
+    has_complex_layout = (len(lines) >= 12 and short_ratio > 0.35 and gap_ratio > 0.15) or gap_ratio > 0.35
+
+    non_ascii_dates = [
+        {"line": line, "dash": dash, "codepoint": f"U+{ord(dash):04X}"}
+        for line, dash in find_non_ascii_date_ranges(extracted_text)
+    ]
+
+    return {
+        "pages": safe_pages,
+        "char_count": char_count,
+        "chars_per_page": chars_per_page,
+        "extractor": extractor,
+        "is_image_pdf": is_image_pdf,
+        "has_complex_layout": has_complex_layout,
+        "garbled_tokens": garbled_tokens,
+        "non_ascii_dates": non_ascii_dates,
+        "has_autojob_metadata": has_autojob_metadata,
+        "extracted_text": extracted_text,
+    }
+
+
 def verify_pdf(
     pdf_path,
     expected_pages=None,

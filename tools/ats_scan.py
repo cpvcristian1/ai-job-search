@@ -50,7 +50,9 @@ import sys
 import time
 import urllib.error
 import urllib.request
+import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_CONFIG = os.path.join(ROOT, "ats_portals.json")
@@ -58,6 +60,15 @@ DEFAULT_CONFIG = os.path.join(ROOT, "ats_portals.json")
 GREENHOUSE_API = "https://boards-api.greenhouse.io/v1/boards/{token}/jobs?content=true"
 ASHBY_API = "https://api.ashbyhq.com/posting-api/job-board/{token}"
 LEVER_API = "https://api.lever.co/v0/postings/{token}?mode=json"
+SMARTRECRUITERS_API = "https://api.smartrecruiters.com/v1/companies/{token}/postings?limit=100"
+WORKABLE_API = "https://apply.workable.com/api/v3/accounts/{token}/jobs"
+TEAMTAILOR_RSS = "https://{token}.teamtailor.com/jobs.rss"
+RECRUITEE_API = "https://{token}.recruitee.com/api/offers/"
+PERSONIO_XML = "https://{token}.jobs.personio.de/xml"
+BAMBOOHR_API = "https://{token}.bamboohr.com/careers/list"
+BREEZY_API = "https://{token}.breezy.hr/json"
+PINPOINT_API = "https://{token}.pinpointhq.com/postings.json"
+FACTORIAL_API = "https://{token}.factorialhr.com/api/v1/jobs"
 
 # One request per board per run is the whole design: a board returns every open
 # posting in one call. The sleep exists so a config with many boards does not
@@ -88,8 +99,11 @@ def load_config(path):
         token = (entry.get("token") or "").strip()
         if not company or not token:
             continue
-        out.append({"company": company, "token": token,
-                    "note": (entry.get("note") or "").strip()})
+        item = {"company": company, "token": token,
+                "note": (entry.get("note") or "").strip()}
+        if entry.get("provider"):
+            item["provider"] = str(entry.get("provider")).strip().lower()
+        out.append(item)
     if not out:
         raise SystemExit("%s has no board with both company and token" % path)
     return out
@@ -107,6 +121,43 @@ def fetch_json(url, timeout=30):
     except urllib.error.HTTPError as exc:
         return None, "HTTP %d" % exc.code
     except (urllib.error.URLError, OSError, ValueError) as exc:
+        return None, str(exc)
+
+
+def post_json(url, payload, timeout=30):
+    """POST JSON payload and parse JSON response. Returns (data, error)."""
+    body = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=body,
+        headers={
+            "User-Agent": USER_AGENT,
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8", "replace")), None
+    except urllib.error.HTTPError as exc:
+        return None, "HTTP %d" % exc.code
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        return None, str(exc)
+
+
+def fetch_text(url, timeout=30):
+    """GET a URL as UTF-8 text. Returns (text, error)."""
+    req = urllib.request.Request(url, headers={
+        "User-Agent": USER_AGENT,
+        "Accept": "application/rss+xml, application/xml, text/xml, */*",
+    })
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.read().decode("utf-8", "replace"), None
+    except urllib.error.HTTPError as exc:
+        return None, "HTTP %d" % exc.code
+    except (urllib.error.URLError, OSError) as exc:
         return None, str(exc)
 
 
@@ -265,10 +316,425 @@ def scan_lever(board):
     return out, None
 
 
+def scan_smartrecruiters(board):
+    """Fetch one SmartRecruiters board (public postings API, no key)."""
+    _validate_greenhouse_token(board["token"])
+    data, error = fetch_json(SMARTRECRUITERS_API.format(token=board["token"]))
+    if error:
+        if error == "HTTP 404":
+            return [], "HTTP 404 - board token %r is wrong or private" % board["token"]
+        return [], error
+    jobs = data.get("content") if isinstance(data, dict) else None
+    if not isinstance(jobs, list):
+        return [], "unexpected response shape"
+
+    out = []
+    for job in jobs:
+        if not isinstance(job, dict):
+            continue
+        title = (job.get("name") or "").strip()
+        if not title:
+            continue
+        loc_obj = job.get("location") if isinstance(job.get("location"), dict) else {}
+        loc_parts = [loc_obj.get("city"), loc_obj.get("country")]
+        loc_str = ", ".join(str(p).strip() for p in loc_parts if p and str(p).strip()) or None
+        is_remote = bool(loc_obj.get("remote"))
+        jid = job.get("id") or ""
+        url = job.get("applyUrl") or job.get("ref") or (
+            f"https://jobs.smartrecruiters.com/{board['token']}/{jid}" if jid else ""
+        )
+        out.append({
+            "title": title,
+            "company": board["company"],
+            "url": url,
+            "date": _iso_date(job.get("releasedDate")),
+            "location": _remote_suffix(loc_str, is_remote),
+            "source": "smartrecruiters",
+            "requisition_id": jid,
+            "note": board.get("note") or "",
+        })
+    return out, None
+
+
+def scan_workable(board):
+    """Fetch one Workable board (public v3 POST jobs endpoint, no key)."""
+    _validate_greenhouse_token(board["token"])
+    data, error = post_json(
+        WORKABLE_API.format(token=board["token"]),
+        {"query": "", "location": [], "department": [], "worktype": [], "remote": []},
+    )
+    if error:
+        if error == "HTTP 404":
+            return [], "HTTP 404 - board token %r is wrong or private" % board["token"]
+        return [], error
+    jobs = data.get("results") if isinstance(data, dict) else None
+    if not isinstance(jobs, list):
+        return [], "unexpected response shape"
+
+    out = []
+    for job in jobs:
+        if not isinstance(job, dict):
+            continue
+        title = (job.get("title") or "").strip()
+        if not title:
+            continue
+        shortcode = (job.get("shortcode") or "").strip()
+        loc_obj = job.get("location") if isinstance(job.get("location"), dict) else {}
+        loc_str = _location_text(
+            ", ".join(p for p in (loc_obj.get("city"), loc_obj.get("country")) if p)
+            or loc_obj.get("location_str")
+        )
+        is_remote = bool(job.get("remote")) or (str(job.get("workplace") or "").lower() == "remote")
+        out.append({
+            "title": title,
+            "company": board["company"],
+            "url": f"https://apply.workable.com/{board['token']}/j/{shortcode}/" if shortcode else "",
+            "date": _iso_date(job.get("published")),
+            "location": _remote_suffix(loc_str, is_remote),
+            "source": "workable",
+            "requisition_id": shortcode or job.get("id"),
+            "note": board.get("note") or "",
+        })
+    return out, None
+
+
+def scan_teamtailor(board):
+    """Fetch one Teamtailor board via its public RSS feed."""
+    _validate_greenhouse_token(board["token"])
+    raw, error = fetch_text(TEAMTAILOR_RSS.format(token=board["token"]))
+    if error:
+        if error == "HTTP 404":
+            return [], "HTTP 404 - board token %r is wrong or private" % board["token"]
+        return [], error
+    try:
+        root = ET.fromstring(raw)
+    except ET.ParseError as exc:
+        return [], f"invalid RSS: {exc}"
+
+    out = []
+    for item in root.iter("item"):
+        title = (item.findtext("title") or "").strip()
+        if not title:
+            continue
+        link = (item.findtext("link") or "").strip()
+        pub = (item.findtext("pubDate") or "").strip()
+        iso = None
+        if pub:
+            try:
+                iso = parsedate_to_datetime(pub).strftime("%Y-%m-%d")
+            except (TypeError, ValueError):
+                iso = _iso_date(pub)
+        loc = None
+        remote_flag = False
+        for child in item:
+            tag = child.tag.split("}")[-1].lower()
+            if tag in ("location", "locations") and child.text:
+                loc = child.text.strip()
+            if tag == "remotestatus" and child.text:
+                remote_flag = child.text.strip().lower() in ("fully", "remote", "true")
+        out.append({
+            "title": title,
+            "company": board["company"],
+            "url": link,
+            "date": iso,
+            "location": _remote_suffix(loc, remote_flag),
+            "source": "teamtailor",
+            "requisition_id": (item.findtext("guid") or link or "").strip(),
+            "note": board.get("note") or "",
+        })
+    return out, None
+
+
+def scan_recruitee(board):
+    """Fetch one Recruitee board (public offers API, no key)."""
+    _validate_greenhouse_token(board["token"])
+    data, error = fetch_json(RECRUITEE_API.format(token=board["token"]))
+    if error:
+        if error == "HTTP 404":
+            return [], "HTTP 404 - board token %r is wrong or private" % board["token"]
+        return [], error
+    offers = data.get("offers") if isinstance(data, dict) else None
+    if not isinstance(offers, list):
+        return [], "unexpected response shape"
+
+    out = []
+    for job in offers:
+        if not isinstance(job, dict):
+            continue
+        title = (job.get("title") or "").strip()
+        if not title:
+            continue
+        loc_str = _location_text(job.get("location") or job.get("city"))
+        is_remote = bool(job.get("remote"))
+        out.append({
+            "title": title,
+            "company": board["company"],
+            "url": job.get("careers_url") or "",
+            "date": _iso_date(job.get("published_at") or job.get("created_at")),
+            "location": _remote_suffix(loc_str, is_remote),
+            "source": "recruitee",
+            "requisition_id": job.get("id"),
+            "note": board.get("note") or "",
+        })
+    return out, None
+
+
+def scan_personio(board):
+    """Fetch one Personio career board via its public XML feed (no API key)."""
+    _validate_greenhouse_token(board["token"])
+    raw, error = fetch_text(PERSONIO_XML.format(token=board["token"]))
+    if error:
+        if error == "HTTP 404":
+            return [], "HTTP 404 - board token %r is wrong or private" % board["token"]
+        return [], error
+    try:
+        root = ET.fromstring(raw)
+    except ET.ParseError as exc:
+        return [], f"invalid XML: {exc}"
+
+    out = []
+    for pos in root.iter("position"):
+        title = (pos.findtext("name") or "").strip()
+        if not title:
+            continue
+        pid = (pos.findtext("id") or "").strip()
+        office = (pos.findtext("office") or "").strip()
+        add_offices = [
+            (o.text or "").strip()
+            for o in pos.findall("./additionalOffices/office")
+            if (o.text or "").strip()
+        ]
+        all_offices = [o for o in ([office] + add_offices) if o]
+        loc_str = ", ".join(dict.fromkeys(all_offices)) or None
+        sub = (pos.findtext("subcompany") or "").strip()
+        sched = (pos.findtext("schedule") or "").strip().lower()
+        years_exp = (pos.findtext("yearsOfExperience") or "").strip()
+        url = (pos.findtext("url") or "").strip() or (
+            f"https://{board['token']}.jobs.personio.de/job/{pid}" if pid else ""
+        )
+        is_remote = "remote" in f"{loc_str or ''} {sched} {title}".lower() or "teletrabajo" in f"{loc_str or ''} {title}".lower()
+        out.append({
+            "title": title,
+            "company": sub or board["company"],
+            "url": url,
+            "date": _iso_date(pos.findtext("createdAt")),
+            "location": _remote_suffix(loc_str, is_remote),
+            "source": "personio",
+            "requisition_id": pid or None,
+            "note": board.get("note") or (f"exp:{years_exp}" if years_exp else ""),
+        })
+    return out, None
+
+
+def scan_bamboohr(board):
+    """Fetch one BambooHR public careers list JSON feed (no API key)."""
+    _validate_greenhouse_token(board["token"])
+    data, error = fetch_json(BAMBOOHR_API.format(token=board["token"]))
+    if error:
+        if error == "HTTP 404":
+            return [], "HTTP 404 - board token %r is wrong or private" % board["token"]
+        return [], error
+    jobs = data.get("result") if isinstance(data, dict) else None
+    if not isinstance(jobs, list):
+        return [], "unexpected response shape"
+
+    out = []
+    for job in jobs:
+        if not isinstance(job, dict):
+            continue
+        title = (job.get("jobOpeningName") or job.get("title") or "").strip()
+        if not title:
+            continue
+        jid = job.get("id")
+        loc_obj = job.get("location") if isinstance(job.get("location"), dict) else {}
+        loc_parts = [loc_obj.get("city"), loc_obj.get("state"), loc_obj.get("country")]
+        loc_str = ", ".join(str(p).strip() for p in loc_parts if p and str(p).strip()) or _location_text(job.get("location"))
+        loc_type = str(job.get("locationType") or "").lower()
+        is_remote = bool(job.get("isRemote")) or loc_type in ("1", "remote", "telecommute")
+        out.append({
+            "title": title,
+            "company": board["company"],
+            "url": job.get("jobOpeningShareUrl") or (
+                f"https://{board['token']}.bamboohr.com/careers/{jid}" if jid else ""
+            ),
+            "date": _iso_date(job.get("datePosted") or job.get("createdDate")),
+            "location": _remote_suffix(loc_str, is_remote),
+            "source": "bamboohr",
+            "requisition_id": jid,
+            "note": board.get("note") or "",
+        })
+    return out, None
+
+
+def scan_breezy(board):
+    """Fetch one BreezyHR public careers JSON feed (no API key)."""
+    _validate_greenhouse_token(board["token"])
+    data, error = fetch_json(BREEZY_API.format(token=board["token"]))
+    if error:
+        if error == "HTTP 404":
+            return [], "HTTP 404 - board token %r is wrong or private" % board["token"]
+        return [], error
+    if not isinstance(data, list):
+        return [], "unexpected response shape"
+
+    out = []
+    for job in data:
+        if not isinstance(job, dict):
+            continue
+        title = (job.get("name") or job.get("title") or "").strip()
+        if not title:
+            continue
+        loc = job.get("location") if isinstance(job.get("location"), dict) else {}
+        loc_parts = [loc.get("city"), loc.get("country", {}).get("name") if isinstance(loc.get("country"), dict) else loc.get("country")]
+        loc_str = _location_text(", ".join(str(p).strip() for p in loc_parts if p and str(p).strip()) or loc.get("name"))
+        is_remote = bool(loc.get("is_remote"))
+        out.append({
+            "title": title,
+            "company": board["company"],
+            "url": job.get("url") or "",
+            "date": _iso_date(job.get("published_date") or job.get("creation_date")),
+            "location": _remote_suffix(loc_str, is_remote),
+            "source": "breezy",
+            "requisition_id": job.get("friendly_id") or job.get("id"),
+            "note": board.get("note") or "",
+        })
+    return out, None
+
+
+def scan_pinpoint(board):
+    """Fetch one Pinpoint public postings JSON feed (no API key)."""
+    _validate_greenhouse_token(board["token"])
+    data, error = fetch_json(PINPOINT_API.format(token=board["token"]))
+    if error:
+        if error == "HTTP 404":
+            return [], "HTTP 404 - board token %r is wrong or private" % board["token"]
+        return [], error
+    jobs = data.get("data") if isinstance(data, dict) else None
+    if not isinstance(jobs, list):
+        return [], "unexpected response shape"
+
+    out = []
+    for job in jobs:
+        if not isinstance(job, dict):
+            continue
+        title = (job.get("title") or "").strip()
+        if not title:
+            continue
+        loc_obj = job.get("location") if isinstance(job.get("location"), dict) else {}
+        loc_str = _location_text(loc_obj.get("city") or loc_obj.get("name") or job.get("location_name"))
+        wp = str(job.get("workplace_type") or "").lower()
+        is_remote = wp == "remote" or bool(job.get("remote"))
+        out.append({
+            "title": title,
+            "company": board["company"],
+            "url": job.get("url") or "",
+            "date": _iso_date(job.get("published_at") or job.get("created_at")),
+            "location": _remote_suffix(loc_str, is_remote),
+            "source": "pinpoint",
+            "requisition_id": job.get("id"),
+            "note": board.get("note") or "",
+        })
+    return out, None
+
+
+def scan_factorial(board):
+    """Fetch one FactorialHR public jobs JSON feed (no API key)."""
+    _validate_greenhouse_token(board["token"])
+    data, error = fetch_json(FACTORIAL_API.format(token=board["token"]))
+    if error:
+        if error == "HTTP 404":
+            return [], "HTTP 404 - board token %r is wrong or private" % board["token"]
+        return [], error
+    jobs = data if isinstance(data, list) else (data.get("jobs") or data.get("data") if isinstance(data, dict) else None)
+    if not isinstance(jobs, list):
+        return [], "unexpected response shape"
+
+    out = []
+    for job in jobs:
+        if not isinstance(job, dict):
+            continue
+        title = (job.get("title") or job.get("name") or "").strip()
+        if not title:
+            continue
+        loc_str = _location_text(job.get("city") or job.get("location") or job.get("country"))
+        wp = str(job.get("workplace_type") or job.get("remote_type") or "").lower()
+        is_remote = wp in ("remote", "full_remote") or bool(job.get("remote"))
+        out.append({
+            "title": title,
+            "company": board["company"],
+            "url": job.get("url") or job.get("apply_url") or "",
+            "date": _iso_date(job.get("published_at") or job.get("created_at")),
+            "location": _remote_suffix(loc_str, is_remote),
+            "source": "factorial",
+            "requisition_id": job.get("id"),
+            "note": board.get("note") or "",
+        })
+    return out, None
+
+
+def scan_workday(board):
+    """Fetch one Workday CXS public career site (no API key).
+
+    `token` format: ``tenant/host/site`` (e.g.
+    ``nvidia/nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite``).
+    """
+    raw_token = str(board.get("token") or "").strip().strip("/")
+    parts = [p for p in raw_token.split("/") if p]
+    if len(parts) != 3:
+        return [], f"invalid workday token {raw_token!r} (expected tenant/host/site)"
+    import re
+    for part in parts:
+        if not re.fullmatch(r"[A-Za-z0-9._-]+", part):
+            return [], f"invalid workday token segment {part!r}"
+    tenant, host, site = parts
+    api_url = f"https://{host}/wday/cxs/{tenant}/{site}/jobs"
+    base_url = f"https://{host}/en-US/{site}"
+    data, error = post_json(api_url, {"appliedFacets": {}, "limit": 20, "offset": 0, "searchText": ""}, timeout=20)
+    if error:
+        if error == "HTTP 404":
+            return [], "HTTP 404 - workday site %r not found" % raw_token
+        return [], error
+    if not isinstance(data, dict) or not isinstance(data.get("jobPostings"), list):
+        return [], "unexpected workday response shape"
+
+    out = []
+    for job in data["jobPostings"]:
+        if not isinstance(job, dict):
+            continue
+        title = (job.get("title") or "").strip()
+        if not title:
+            continue
+        ext_path = str(job.get("externalPath") or "").strip()
+        job_url = f"{base_url}{ext_path}" if ext_path.startswith("/") else ext_path
+        loc_str = _location_text(job.get("locationsText") or "")
+        is_remote = "remote" in loc_str.lower() or "remoto" in loc_str.lower()
+        out.append({
+            "title": title,
+            "company": board["company"],
+            "url": job_url,
+            "date": _iso_date(job.get("postedOn")),
+            "location": _remote_suffix(loc_str, is_remote),
+            "source": "workday",
+            "requisition_id": (job.get("bulletFields") or [None])[0],
+            "note": board.get("note") or "",
+        })
+    return out, None
+
+
 PROVIDERS = {
     "greenhouse": scan_greenhouse,
     "ashby": scan_ashby,
     "lever": scan_lever,
+    "smartrecruiters": scan_smartrecruiters,
+    "workable": scan_workable,
+    "teamtailor": scan_teamtailor,
+    "recruitee": scan_recruitee,
+    "personio": scan_personio,
+    "bamboohr": scan_bamboohr,
+    "breezy": scan_breezy,
+    "pinpoint": scan_pinpoint,
+    "factorial": scan_factorial,
+    "workday": scan_workday,
 }
 
 
@@ -280,23 +746,55 @@ def scan_board(board):
     return fn(board)
 
 
-def scan_all(boards, company_filter=None, limit=None, delay=POLITE_DELAY_SECONDS):
-    """Scan every board. Returns (jobs, failures).
+def scan_all(boards, company_filter=None, limit=None, delay=POLITE_DELAY_SECONDS, circuit_breaker_threshold=5):
+    """Scan every board concurrently across distinct providers with per-provider circuit breaker."""
+    import concurrent.futures
+    selected = [
+        b for b in boards
+        if not (company_filter and company_filter.lower() not in b["company"].lower())
+    ]
+    if not selected:
+        return [], []
 
-    Failures are per-board and reported, never raised: one dead token must not
-    stop the other boards from being read.
-    """
+    by_provider: dict[str, list[dict]] = {}
+    for b in selected:
+        prov = (b.get("provider") or "greenhouse").lower()
+        by_provider.setdefault(prov, []).append(b)
+
+    def _run_provider_queue(prov_boards: list[dict]):
+        p_jobs, p_fail = [], []
+        consecutive_net_failures = 0
+        for idx, board in enumerate(prov_boards):
+            if idx > 0 and delay:
+                time.sleep(min(float(delay), 0.35 if len(prov_boards) > 5 else float(delay)))
+            found, error = scan_board(board)
+            if error:
+                p_fail.append({"company": board["company"], "error": error})
+                if "HTTP 404" not in str(error):
+                    consecutive_net_failures += 1
+                    if circuit_breaker_threshold and consecutive_net_failures >= circuit_breaker_threshold:
+                        remaining = len(prov_boards) - idx - 1
+                        if remaining > 0:
+                            prov_name = (board.get("provider") or "greenhouse").lower()
+                            p_fail.append({
+                                "company": f"[{prov_name}]",
+                                "error": f"circuit breaker open after {consecutive_net_failures} failures ({remaining} boards skipped)",
+                            })
+                        break
+            else:
+                consecutive_net_failures = 0
+                p_jobs.extend(found)
+        return p_jobs, p_fail
+
     jobs, failures = [], []
-    for index, board in enumerate(boards):
-        if company_filter and company_filter.lower() not in board["company"].lower():
-            continue
-        found, error = scan_board(board)
-        if error:
-            failures.append({"company": board["company"], "error": error})
-        else:
-            jobs.extend(found)
-        if index < len(boards) - 1 and delay:
-            time.sleep(delay)
+    if len(by_provider) == 1:
+        only_boards = next(iter(by_provider.values()))
+        jobs, failures = _run_provider_queue(only_boards)
+    else:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(by_provider))) as pool:
+            for p_jobs, p_fail in pool.map(_run_provider_queue, by_provider.values()):
+                jobs.extend(p_jobs)
+                failures.extend(p_fail)
     if limit:
         jobs = jobs[:limit]
     return jobs, failures

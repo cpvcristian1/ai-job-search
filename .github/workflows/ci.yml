@@ -139,6 +139,9 @@ jobs:
         run: |
           python3 tools/verify_pdf.py cv/main_example.pdf --min-chars 100 --source cv/main_example.typ
           python3 tools/verify_pdf.py cover_letters/cover_example.pdf --min-chars 100 --source cover_letters/cover_example.typ
+      - name: Verify 4 ATS Typst templates compile on fork
+        if: github.repository != 'MadsLorentzen/ai-job-search'
+        run: python3 -m unittest tests/test_cv_templates.py
       - name: Assert stock PDF structure (upstream template only)
         if: github.repository == 'MadsLorentzen/ai-job-search'
         run: |
@@ -218,3 +221,15 @@ jobs:
           check .claude/skills/job-application-assistant/01-candidate-profile.md '\[YOUR_EMAIL\]'
           check .claude/skills/job-application-assistant/04-job-evaluation.md '\[YOUR_PRIMARY_SKILLS\]'
           exit $fail
+
+
+  mobile-checks:
+    name: Mobile bundle & JS config tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - run: python tools/bundle_mobile.py
+      - run: node --test tests/mobile-config.test.cjs

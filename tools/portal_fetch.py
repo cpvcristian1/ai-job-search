@@ -18,12 +18,16 @@ optional `opener`, so the tests feed it fixtures instead of the network.
 """
 from __future__ import annotations
 
+import concurrent.futures
+import hashlib
+import html as html_lib
 import json
 import re
 import shlex
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -33,6 +37,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 REGISTRY_PATH = ROOT / "portals.json"
+PORTAL_CACHE_DIR = ROOT / "job_scraper" / ".portal_cache"
+STALE_MAX_AGE_SECONDS = 7 * 86400
 
 USER_AGENT = "Mozilla/5.0 (compatible; ai-job-search/1.0; local use)"
 DEFAULT_TIMEOUT = 30
@@ -83,14 +89,20 @@ def save_registry(portals, path=None):
 # ------------------------------------------------------------------ helpers
 
 
-def _first(job, names):
-    for name in names:
-        if not name:
-            continue
-        value = job.get(name)
-        if value not in (None, "", [], {}):
-            return value
-    return None
+def _get_by_path(obj, path):
+    """Retrieve a value from a dict, supporting dotted paths like 'attributes.title'."""
+    if not isinstance(obj, dict) or not path:
+        return None
+    if path in obj:
+        return obj[path]
+    parts = path.split(".")
+    curr = obj
+    for p in parts:
+        if isinstance(curr, dict) and p in curr:
+            curr = curr[p]
+        else:
+            return None
+    return curr
 
 
 def normalize_date(value):
@@ -120,13 +132,36 @@ def normalize_date(value):
     return None
 
 
+def _clean_skill_token(raw, from_html=False):
+    text = str(raw or "").strip()
+    if not text:
+        return ""
+    had_html = from_html or bool(re.search(r"<[a-zA-Z/][^>]*>", text))
+    if had_html:
+        text = re.sub(r"<[^>]+>", " ", text)
+        text = html_lib.unescape(text)
+    text = " ".join(text.split())
+    if not text:
+        return ""
+    if had_html and (len(text) > 40 or len(text.split()) > 4):
+        return ""
+    return text
+
+
 def normalize_skills(value):
-    """Skills as a list of strings, whatever shape the source used."""
+    """Skills as a list of clean strings, stripping HTML prose from feeds like Get on Board."""
     if value in (None, "", [], {}):
         return []
     if isinstance(value, str):
-        parts = re.split(r"[,;|]", value)
-        return [p.strip() for p in parts if p.strip()]
+        had_html = bool(re.search(r"<[a-zA-Z/][^>]*>", value))
+        if had_html:
+            # Extract <li> items if present; otherwise split stripped text
+            li_items = re.findall(r"<li[^>]*>(.*?)</li>", value, flags=re.IGNORECASE | re.DOTALL)
+            raw_parts = li_items if li_items else re.split(r"[,;|]", re.sub(r"<[^>]+>", ",", value))
+        else:
+            raw_parts = re.split(r"[,;|]", value)
+        cleaned = [_clean_skill_token(p, from_html=had_html) for p in raw_parts]
+        return [c for c in cleaned if c]
     if isinstance(value, dict):
         value = list(value.keys())
     if isinstance(value, (list, tuple)):
@@ -136,11 +171,12 @@ def normalize_skills(value):
                 item = item.get("name") or item.get("title") or item.get("skill")
             if item is None:
                 continue
-            text = str(item).strip()
+            text = _clean_skill_token(item)
             if text:
                 out.append(text)
         return out
-    return [str(value).strip()]
+    one = _clean_skill_token(value)
+    return [one] if one else []
 
 
 def _is_remote(portal, job):
@@ -159,19 +195,19 @@ def _is_remote(portal, job):
         # No boolean on the posting: the place string itself says it
         # ("Remote - Worldwide", "Remote (EMEA)").
         wanted = (portal.get("remote_value") or "remote").lower()
-        location = job.get("location")
+        location = _get_by_path(job, "location")
         if isinstance(location, dict):
             location = location.get("name")
         return wanted in str(location or "").lower()
     field = portal.get("remote_field")
-    value = job.get(field) if field else None
+    value = _get_by_path(job, field) if field else None
     if isinstance(value, str):
         wanted = (portal.get("remote_value") or "remote").lower()
         return wanted in value.lower()
     if value is None:
         # No flag. A place on the posting means it is not a remote role;
         # nothing at all means the board did not say.
-        location = job.get("location")
+        location = _get_by_path(job, "location")
         if isinstance(location, dict):
             location = location.get("name")
         if not location:
@@ -208,33 +244,66 @@ def normalize_job(job, portal):
     def pick(key):
         source = fields.get(key)
         if not source:
-            # No mapping for this field: a source that already uses our
-            # name is used as-is.
-            return job.get(key)
-        if source not in job:
-            # A few sources name the same thing differently; try the
-            # canonical name as a fallback before giving up.
-            return job.get(key)
-        return job.get(source)
+            return _get_by_path(job, key)
+        val = _get_by_path(job, source)
+        if val is not None:
+            return val
+        return _get_by_path(job, key)
 
     title = pick("title")
     if not title:
         return None
     location = pick("location")
+    if not location:
+        location = job.get("cities") or job.get("countries") or job.get("regions")
     if isinstance(location, (list, tuple)):
-        location = ", ".join(str(x) for x in location if x)
+        loc_parts = []
+        for x in location:
+            if isinstance(x, dict):
+                val = x.get("name") or x.get("city") or x.get("country")
+                if val:
+                    loc_parts.append(str(val))
+            elif x:
+                loc_parts.append(str(x))
+        location = ", ".join(loc_parts)
     company = pick("company")
-    return {
+    raw_url = pick("url") or job.get("url") or job.get("apply_url")
+    out = {
         "source": portal.get("id"),
-        "id": str(job.get("id") or job.get("slug") or job.get("guid") or title)[:120],
+        "id": str(job.get("id") or job.get("public_slug") or job.get("slug") or job.get("guid") or title)[:120],
         "title": fix_mojibake(str(title).strip()),
         "company": fix_mojibake(str(company).strip()) if company else None,
-        "url": (str(pick("url")).strip() if pick("url") else None),
+        "url": (str(raw_url).strip() if raw_url else None),
         "location": (fix_mojibake(str(location).strip()) if location else None),
         "remote": _is_remote(portal, job),
         "posted_date": normalize_date(pick("posted_date")),
         "skills": normalize_skills(pick("skills")),
     }
+    desc_raw = pick("description")
+    if desc_raw:
+        desc_txt = html_lib.unescape(re.sub(r"<[^>]+>", " ", str(desc_raw)))
+        desc_txt = " ".join(desc_txt.split())[:1500]
+        if desc_txt:
+            out["description"] = desc_txt
+    for extra_key in ("salary", "workplace", "seniority", "years", "ats", "regions"):
+        if job.get(extra_key) is not None:
+            out[extra_key] = job.get(extra_key)
+    if out.get("salary") is None and (job.get("salary_min") is not None or job.get("salary_max") is not None):
+        try:
+            s_min = job.get("salary_min") if job.get("salary_min") is not None else job.get("salary_max")
+            s_max = job.get("salary_max") if job.get("salary_max") is not None else job.get("salary_min")
+            s_min_i = int(round(float(s_min)))
+            s_max_i = int(round(float(s_max)))
+            if 10_000 <= s_min_i <= 1_000_000 and s_min_i <= s_max_i <= 1_000_000:
+                out["salary"] = {
+                    "min": s_min_i,
+                    "max": s_max_i,
+                    "currency": str(job.get("salary_currency") or "USD").upper(),
+                    "period": "year",
+                }
+        except (TypeError, ValueError):
+            pass
+    return out
 
 
 # ------------------------------------------------------------------ fetchers
@@ -250,21 +319,89 @@ def _open(url, opener=None, timeout=DEFAULT_TIMEOUT):
         return response.read()
 
 
-def _fetch_json(portal, query, limit, opener=None):
-    url = portal.get("url", "")
-    if "{query}" in url:
-        url = url.replace("{query}", urllib.parse.quote_plus(query or ""))
-    if "{limit}" in url:
-        url = url.replace("{limit}", str(limit))
+def _cache_path_for(url: str) -> Path:
+    digest = hashlib.sha256(url.encode("utf-8")).hexdigest()[:24]
+    return PORTAL_CACHE_DIR / f"{digest}.json"
+
+
+def _fetch_single_json(url, portal_id, opener=None):
+    cache_file = _cache_path_for(url) if opener is None else None
     try:
         body = _open(url, opener=opener)
     except (urllib.error.URLError, OSError) as exc:
-        raise PortalError(f"{portal.get('id')}: no se pudo leer {url} ({exc})")
+        if cache_file and cache_file.is_file():
+            try:
+                if (time.time() - cache_file.stat().st_mtime) <= STALE_MAX_AGE_SECONDS:
+                    return json.loads(cache_file.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                pass
+        raise PortalError(f"{portal_id}: no se pudo leer {url} ({exc})")
     try:
         data = json.loads(body)
     except ValueError as exc:
-        raise PortalError(f"{portal.get('id')}: respuesta no JSON ({exc})")
+        raise PortalError(f"{portal_id}: respuesta no JSON ({exc})")
+
+    if cache_file and isinstance(data, (dict, list)):
+        try:
+            PORTAL_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+            cache_file.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        except OSError:
+            pass
     return data
+
+
+def _fetch_json(portal, query, limit, opener=None):
+    base_url = portal.get("url", "")
+    if "{query}" in base_url:
+        base_url = base_url.replace("{query}", urllib.parse.quote_plus(query or ""))
+    if "{limit}" in base_url:
+        base_url = base_url.replace("{limit}", str(limit))
+
+    pag = portal.get("pagination") if isinstance(portal.get("pagination"), dict) else None
+    if not pag:
+        clean_url = base_url.replace("{page}", "1").replace("{offset}", "0")
+        return _fetch_single_json(clean_url, portal.get("id"), opener=opener)
+
+    pag_type = pag.get("type", "page")
+    start = int(pag.get("start", 1 if pag_type == "page" else 0))
+    step = int(pag.get("step", 20 if pag_type == "offset" else 1))
+    max_pages = max(1, int(pag.get("max_pages", 3)))
+
+    combined_items = []
+    seen_sigs = set()
+    for p_idx in range(max_pages):
+        val = start + p_idx * step
+        url = base_url.replace("{page}", str(val)).replace("{offset}", str(val))
+        try:
+            page_data = _fetch_single_json(url, portal.get("id"), opener=opener)
+        except PortalError:
+            if p_idx == 0:
+                raise
+            break
+        try:
+            items = _extract_list(page_data, portal)
+        except PortalError:
+            if p_idx == 0:
+                raise
+            break
+        if not items:
+            break
+        added_this_page = 0
+        for it in items:
+            sig = (it.get("id") or it.get("slug") or it.get("url") or it.get("title") or it.get("name")) if isinstance(it, dict) else None
+            if sig and sig in seen_sigs:
+                continue
+            if sig:
+                seen_sigs.add(sig)
+            combined_items.append(it)
+            added_this_page += 1
+        if added_this_page == 0 or len(combined_items) >= limit:
+            break
+
+    key = portal.get("list_key")
+    if key:
+        return {key: combined_items}
+    return combined_items
 
 
 def _fetch_rss(portal, query, limit, opener=None):
@@ -332,7 +469,7 @@ def _fetch_ats(portal, limit, runner=None):
     with tempfile.TemporaryDirectory() as tmp:
         out_file = Path(tmp) / "jobs.json"
         command = command.replace("{boards_file}", portal.get("boards_file", "ats_portals.json"))
-        command = command.replace("{out_file}", str(out_file))
+        command = command.replace("{out_file}", out_file.as_posix())
         argv = shlex.split(command)
         if runner is not None:
             runner(argv)
@@ -343,7 +480,8 @@ def _fetch_ats(portal, limit, runner=None):
                 )
             except (OSError, subprocess.SubprocessError) as exc:
                 raise PortalError(f"{portal.get('id')}: fallo al ejecutar ({exc})")
-            if result.returncode != 0:
+            # ats_scan exits 2 on partial failure when some boards succeed and still writes out_file
+            if result.returncode not in (0, 2):
                 detail = (result.stderr or result.stdout or "").strip()[:200]
                 raise PortalError(f"{portal.get('id')}: comando falló ({detail})")
         if not out_file.exists():
@@ -382,40 +520,222 @@ def _matches_query(offer, terms):
     return any(term in haystack for term in terms)
 
 
+def _fetch_hn_whoishiring(portal, query="", limit=25, opener=None):
+    """Fetch recent comments from the latest monthly 'Ask HN: Who is hiring?' thread via Algolia."""
+    from datetime import timedelta
+    cutoff = int((datetime.now(timezone.utc) - timedelta(days=30)).timestamp())
+    q_clean = (query or "").strip()
+    q_enc = urllib.parse.quote(q_clean)
+
+    def _get_hits(url):
+        try:
+            raw = _open(url, opener=opener)
+            data = json.loads(raw.decode("utf-8", "replace"))
+        except (urllib.error.URLError, OSError, ValueError) as exc:
+            raise PortalError(f"{portal.get('id')}: error HN Algolia ({exc})")
+        return data.get("hits") if isinstance(data, dict) else []
+
+    story_url = (
+        "https://hn.algolia.com/api/v1/search_by_date"
+        "?tags=story,author_whoishiring&hitsPerPage=5"
+    )
+    step1_hits = _get_hits(story_url) or []
+
+    # Backward compatibility with single-response mock openers returning comments directly
+    hits = []
+    require_story_title = True
+    if any(isinstance(h, dict) and h.get("comment_text") for h in step1_hits):
+        hits = step1_hits
+    else:
+        story_id = None
+        for h in step1_hits:
+            if not isinstance(h, dict):
+                continue
+            title = html_lib.unescape(str(h.get("title") or "")).strip()
+            if re.match(r"^Ask HN:\s*Who is hiring\?", title, flags=re.IGNORECASE):
+                oid = str(h.get("objectID") or "").strip()
+                if oid:
+                    story_id = oid
+                    break
+        if story_id:
+            q_part = f"query={q_enc}&" if q_enc else ""
+            comment_url = (
+                f"https://hn.algolia.com/api/v1/search_by_date?{q_part}"
+                f"tags=comment,story_{urllib.parse.quote(story_id)}&hitsPerPage=50"
+            )
+            hits = _get_hits(comment_url) or []
+            require_story_title = False
+        else:
+            q_fb = q_enc or "remote"
+            fallback_url = (
+                f"https://hn.algolia.com/api/v1/search_by_date?query={q_fb}"
+                f"&tags=comment&numericFilters=created_at_i>{cutoff}&hitsPerPage=50"
+            )
+            hits = _get_hits(fallback_url) or []
+
+    out = []
+    for hit in hits:
+        if not isinstance(hit, dict):
+            continue
+        if require_story_title:
+            story_title = html_lib.unescape(str(hit.get("story_title") or "")).strip()
+            if not re.match(r"^Ask HN:\s*Who is hiring\?", story_title, flags=re.IGNORECASE):
+                continue
+        txt_raw = html_lib.unescape(re.sub(r"<[^>]+>", " ", str(hit.get("comment_text") or "")))
+        txt_clean = re.sub(r"\s+", " ", txt_raw).strip()
+        if len(txt_clean) < 25:
+            continue
+        first_line = txt_raw.splitlines()[0].strip() if txt_raw.splitlines() else txt_clean[:120]
+        parts = [p.strip() for p in first_line.split("|") if p.strip()]
+        company = parts[0][:80] if parts else "HN Company"
+        title = parts[1][:120] if len(parts) > 1 else first_line[:100]
+        loc = parts[2][:80] if len(parts) > 2 else ("Remote" if "remote" in first_line.lower() else "")
+        oid = str(hit.get("objectID") or "")
+        out.append({
+            "title": title,
+            "company": company,
+            "url": f"https://news.ycombinator.com/item?id={oid}" if oid else "https://news.ycombinator.com/jobs",
+            "location": loc,
+            "remote": "remote" in txt_clean.lower() or "remoto" in txt_clean.lower(),
+            "posted_date": normalize_date(hit.get("created_at")),
+            "description": txt_clean[:2500],
+            "skills": [],
+        })
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _fetch_github_hiring(portal, query="", limit=25, opener=None):
+    """Fetch open GitHub hiring issues from public repositories (no API key required)."""
+    q_extra = (query or "software").strip()
+    search_q = urllib.parse.quote(f"is:issue is:open archived:false hiring {q_extra}")
+    per_page = max(1, min(30, int(limit or 25)))
+    url = f"https://api.github.com/search/issues?q={search_q}&sort=updated&order=desc&per_page={per_page}"
+    try:
+        raw = _open(url, opener=opener)
+        data = json.loads(raw.decode("utf-8", "replace"))
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        raise PortalError(f"{portal.get('id')}: error GitHub Hiring ({exc})")
+    items = data.get("items") if isinstance(data, dict) else []
+    out = []
+    for item in items or []:
+        if not isinstance(item, dict):
+            continue
+        title = str(item.get("title") or "").strip()
+        if not title:
+            continue
+        repo_url = str(item.get("repository_url") or "")
+        repo_parts = [p for p in repo_url.split("/") if p]
+        company = "/".join(repo_parts[-2:]) if len(repo_parts) >= 2 else "GitHub Org"
+        labels = [str(lb.get("name") or "").strip() for lb in (item.get("labels") or []) if isinstance(lb, dict)]
+        body = str(item.get("body") or "").strip()
+        low = (title + " " + " ".join(labels) + " " + body[:500]).lower()
+        out.append({
+            "title": title[:140],
+            "company": company,
+            "url": str(item.get("html_url") or ""),
+            "location": "Remote" if ("remote" in low or "remoto" in low) else "",
+            "remote": "remote" in low or "remoto" in low,
+            "posted_date": normalize_date(item.get("updated_at") or item.get("created_at")),
+            "description": body[:2500],
+            "skills": [x for x in labels if x][:10],
+        })
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _fetch_jobspy_optional(portal, query="", limit=25):
+    """Optional JobSpy connector (Indeed Spain / Google / LinkedIn); skips silently if absent."""
+    try:
+        from jobspy import scrape_jobs  # type: ignore
+    except ImportError:
+        return []
+    sites = portal.get("sites") or ["indeed"]
+    country = str(portal.get("country") or "Spain")
+    hours_old = int(portal.get("hours_old") or 72)
+    try:
+        df = scrape_jobs(
+            site_name=sites,
+            search_term=(query or "software engineer"),
+            location=str(portal.get("location") or "Spain"),
+            results_wanted=min(30, int(limit or 20)),
+            hours_old=hours_old,
+            country_indeed=country,
+            linkedin_fetch_description=True,
+        )
+        rows = df.to_dict(orient="records") if hasattr(df, "to_dict") else []
+    except Exception:
+        return []
+    out = []
+    for r in rows:
+        if not isinstance(r, dict):
+            continue
+        title = str(r.get("title") or "").strip()
+        if not title:
+            continue
+        out.append({
+            "title": title,
+            "company": str(r.get("company") or "").strip(),
+            "url": str(r.get("job_url") or r.get("job_url_direct") or "").strip(),
+            "location": str(r.get("location") or "").strip(),
+            "remote": bool(r.get("is_remote")),
+            "posted_date": normalize_date(r.get("date_posted")),
+            "description": str(r.get("description") or "").strip()[:3000],
+            "salary": {
+                "min": r.get("min_amount"),
+                "max": r.get("max_amount"),
+                "currency": str(r.get("currency") or "EUR"),
+            } if (r.get("min_amount") or r.get("max_amount")) else None,
+            "skills": [],
+        })
+    return out[:limit]
+
+
 def fetch_portal(portal, query="", limit=25, opener=None, runner=None):
     """Return the normalised offers of one portal.
 
-    `opener` (a callable url -> bytes) and `runner` (argv -> stdout) exist
-    so the tests can run the whole path without the network.
+    When `limit` is None or <= 0, uses the portal's `default_limit` (or 500) so
+    full-catalog syncs don't get choked at 25 offers.
     """
-    kind = portal.get("type", "api")
-    if kind == "cli":
-        data = _fetch_cli(portal, query, limit, runner=runner)
+    effective_limit = int(limit) if (limit is not None and int(limit) > 0) else int(portal.get("default_limit") or 500)
+    kind = portal.get("adapter") or portal.get("type", "api")
+    if kind == "hn_whoishiring":
+        data = _fetch_hn_whoishiring(portal, query, effective_limit, opener=opener)
+    elif kind == "github_hiring":
+        data = _fetch_github_hiring(portal, query, effective_limit, opener=opener)
+    elif kind == "jobspy":
+        data = _fetch_jobspy_optional(portal, query, effective_limit)
+    elif kind == "cli":
+        data = _fetch_cli(portal, query, effective_limit, runner=runner)
     elif kind == "rss":
-        data = _fetch_rss(portal, query, limit, opener=opener)
+        data = _fetch_rss(portal, query, effective_limit, opener=opener)
     elif kind == "ats":
-        data = _fetch_ats(portal, limit, runner=runner)
+        data = _fetch_ats(portal, effective_limit, runner=runner)
     else:
-        data = _fetch_json(portal, query, limit, opener=opener)
+        data = _fetch_json(portal, query, effective_limit, opener=opener)
     items = _extract_list(data, portal)
     terms = [t for t in re.split(r"\s+", (query or "").lower()) if len(t) > 1]
     # A source that takes the query itself does not need it applied again.
-    applies_query = kind in ("cli",) or "{query}" in (portal.get("url") or "")
+    applies_query = kind in ("cli", "hn_whoishiring", "github_hiring", "jobspy") or "{query}" in (portal.get("url") or "")
     offers = []
-    for item in items[: limit * 3 if not applies_query else limit]:
+    source_items = items[:effective_limit] if applies_query else items
+    for item in source_items:
         offer = normalize_job(item, portal)
         if not offer:
             continue
         if not applies_query and not _matches_query(offer, terms):
             continue
         offers.append(offer)
-        if len(offers) >= limit:
-            break
-    return offers
+    # Sort newest-first before applying limit so stale feeds don't eclipse fresh postings
+    if len(offers) > effective_limit:
+        offers.sort(key=lambda o: str(o.get("posted_date") or ""), reverse=True)
+    return offers[:effective_limit]
 
 
 def fetch_all(query="", limit=25, only_enabled=True, path=None, opener=None, runner=None, portals=None):
-    """Fetch every enabled portal. Returns (offers, errors).
+    """Fetch every enabled portal concurrently. Returns (offers, errors).
 
     A portal that fails does not stop the run: its error is returned so the
     caller can show which source was down.
@@ -424,14 +744,32 @@ def fetch_all(query="", limit=25, only_enabled=True, path=None, opener=None, run
     errors = []
     if portals is None:
         portals = load_registry(path)
-    for portal in portals:
-        if only_enabled and not portal.get("enabled", True):
-            continue
+    selected = [
+        p for p in portals
+        if not (only_enabled and not p.get("enabled", True))
+    ]
+    if not selected:
+        return offers, errors
+    if len(selected) == 1:
         try:
-            offers.extend(fetch_portal(portal, query=query, limit=limit,
+            offers.extend(fetch_portal(selected[0], query=query, limit=limit,
                                        opener=opener, runner=runner))
         except PortalError as exc:
             errors.append(str(exc))
+        return offers, errors
+
+    max_workers = min(6, len(selected))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
+        futures = [
+            pool.submit(fetch_portal, portal, query=query, limit=limit,
+                        opener=opener, runner=runner)
+            for portal in selected
+        ]
+        for fut in futures:
+            try:
+                offers.extend(fut.result())
+            except PortalError as exc:
+                errors.append(str(exc))
     return offers, errors
 
 

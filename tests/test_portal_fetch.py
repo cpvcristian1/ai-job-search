@@ -330,6 +330,44 @@ class PortalFlagCase(unittest.TestCase):
             rc = pf.main(["--portal", "no-such-portal"])
         self.assertEqual(rc, 1)
 
+    def test_dotted_path_nested_fields(self):
+        portal = {
+            "id": "nested_api",
+            "type": "api",
+            "remote": "field",
+            "remote_field": "attributes.remote",
+            "fields": {
+                "title": "attributes.title",
+                "company": "attributes.company.name",
+                "url": "links.public_url",
+                "location": "attributes.country",
+            }
+        }
+        raw_job = {
+            "id": "123",
+            "attributes": {
+                "title": "Senior Python Engineer",
+                "company": {"name": "Tech Corp"},
+                "country": "Remote",
+                "remote": True,
+            },
+            "links": {
+                "public_url": "https://example.com/job/123"
+            }
+        }
+        res = pf.normalize_job(raw_job, portal)
+        self.assertIsNotNone(res)
+        self.assertEqual(res["title"], "Senior Python Engineer")
+        self.assertEqual(res["company"], "Tech Corp")
+        self.assertEqual(res["url"], "https://example.com/job/123")
+        self.assertEqual(res["location"], "Remote")
+        self.assertTrue(res["remote"])
+
+    def test_normalize_skills_strips_html_and_drops_prose(self):
+        self.assertEqual(pf.normalize_skills("<p>Conocimientos de protocolos de comunicación en red</p>"), [])
+        self.assertEqual(pf.normalize_skills("<ul><li>Python</li><li>Docker</li></ul>"), ["Python", "Docker"])
+        self.assertEqual(pf.normalize_skills(["<p>Too long description paragraph from Get on Board feed</p>", "C++"]), ["C++"])
+
 
 if __name__ == "__main__":
     unittest.main()

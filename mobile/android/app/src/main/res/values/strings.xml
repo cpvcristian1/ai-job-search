@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">AutoJob</string>
+    <string name="title_activity_main">AutoJob</string>
+    <string name="package_name">com.autojob.app</string>
+    <string name="custom_url_scheme">com.autojob.app</string>
+</resources>
