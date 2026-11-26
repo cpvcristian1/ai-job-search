@@ -22,6 +22,10 @@ test('normalizeServerUrl allows local development over http', () => {
     MobileConfig.normalizeServerUrl('http://localhost:8931'),
     'http://localhost:8931'
   );
+  assert.strictEqual(
+    MobileConfig.normalizeServerUrl('http://192.168.1.137:8931/'),
+    'http://192.168.1.137:8931'
+  );
 });
 
 test('normalizeServerUrl rejects plain http for remote addresses', () => {

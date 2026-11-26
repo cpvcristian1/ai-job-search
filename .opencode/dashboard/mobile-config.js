@@ -17,7 +17,8 @@
       s = 'https://' + s;
     }
     const u = new URL(s);
-    if (u.protocol === 'http:' && !['localhost', '127.0.0.1'].includes(u.hostname)) {
+    const isPrivateLan = /^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(u.hostname);
+    if (u.protocol === 'http:' && !['localhost', '127.0.0.1'].includes(u.hostname) && !isPrivateLan) {
       throw new Error('Solo se permiten conexiones HTTPS para servidores remotos (Tailscale).');
     }
     return u.origin;
