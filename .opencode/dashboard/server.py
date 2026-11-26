@@ -994,7 +994,7 @@ def read_offers(path=None):
     fb_digest = hashlib.sha1(json.dumps(fb_events, sort_keys=True).encode("utf-8")).hexdigest()[:10] if fb_events else "0"
     try:
         st = os.stat(path)
-        cache_key = (os.path.abspath(path), st.st_mtime_ns, st.st_size, res_digest, rules_digest, fb_digest)
+        cache_key = ("v2-unified", os.path.abspath(path), st.st_mtime_ns, st.st_size, res_digest, rules_digest, fb_digest)
         if _OFFERS_CACHE["key"] == cache_key and _OFFERS_CACHE["offers"] is not None:
             return _OFFERS_CACHE["offers"]
         if is_default_path and os.path.isfile(_OFFERS_DISK_CACHE):
@@ -1156,17 +1156,13 @@ def read_offers(path=None):
             item["dealbreaker_violations"] = offer_classify.evaluate_dealbreakers(item, db_rules)
         except Exception:
             item["dealbreaker_violations"] = []
+        item["unified_match_pct"] = geo_offers._offer_match_score(item)
         if fb_scores:
             try:
                 delta = feedback_ranker.score_adjustment(item, fb_scores)
                 if delta:
-                    base_val = float(
-                        item.get("rank_score")
-                        if isinstance(item.get("rank_score"), (int, float))
-                        else (item.get("keyword_coverage_pct") or 55.0)
-                    )
+                    base_val = float(item.get("unified_match_pct") or 55.0)
                     adj = max(1, min(99, round(base_val + delta)))
-                    item["rank_score"] = adj
                     item["unified_match_pct"] = adj
                     item["feedback_delta"] = delta
             except Exception:
@@ -1174,12 +1170,12 @@ def read_offers(path=None):
         offers.append(item)
 
     def sort_key(o):
-        score = o.get("rank_score")
-        score = score if isinstance(score, (int, float)) else -1.0
+        unified = float(o.get("unified_match_pct") or 0.0)
+        matched_n = len(o.get("matched_skills") or [])
         cov = float(o.get("keyword_coverage_pct") or 0.0)
-        fit_rank = {"high": 0, "medium": 1, "low": 2}.get((o.get("fit") or ""), 3)
+        direct = 1 if o.get("is_direct_ats") else 0
         dt = str(o.get("first_seen") or o.get("posted_date") or "")
-        return (score, cov, -fit_rank, dt)
+        return (unified, matched_n, cov, direct, dt)
 
     offers.sort(key=sort_key, reverse=True)
     if cache_key is not None:

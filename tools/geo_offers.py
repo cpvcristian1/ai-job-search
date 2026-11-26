@@ -452,12 +452,31 @@ def _offer_match_score(offer: dict[str, Any]) -> float:
     """Compute unified 0..100 match metric for sorting and marker coloring."""
     rank = offer.get("rank_score")
     kw = offer.get("keyword_coverage_pct")
-    if isinstance(rank, (int, float)) and rank >= 0 and isinstance(kw, (int, float)):
-        return round(0.55 * float(rank) + 0.45 * float(kw), 1)
-    if isinstance(rank, (int, float)) and rank >= 0:
+    has_rank = isinstance(rank, (int, float)) and rank >= 0
+    has_kw = isinstance(kw, (int, float)) and kw >= 0
+    calibrated_rank = has_rank and (bool(offer.get("rank_verdict")) or float(rank) >= 30.0)
+
+    kw_eff: float | None = None
+    if has_kw:
+        kw_val = float(kw)
+        matched = offer.get("matched_skills")
+        if isinstance(matched, list) and kw_val > 0:
+            # Penalize single-keyword 100% coincidences below multi-skill profile matches
+            conf = 0.68 + 0.32 * min(1.0, len(matched) / 3.0)
+            kw_eff = round(min(99.0, kw_val * conf), 1)
+        else:
+            kw_eff = round(kw_val, 1)
+
+    if calibrated_rank and kw_eff is not None:
+        return round(0.55 * float(rank) + 0.45 * kw_eff, 1)
+    if kw_eff is not None and kw_eff > 0:
+        if has_rank:
+            return max(kw_eff, round(float(rank), 1))
+        return kw_eff
+    if has_rank:
         return round(float(rank), 1)
-    if isinstance(kw, (int, float)):
-        return round(float(kw), 1)
+    if kw_eff is not None:
+        return kw_eff
     fit_map = {"high": 82.0, "medium": 60.0, "low": 35.0}
     return fit_map.get(str(offer.get("fit") or "").lower(), 40.0)
 

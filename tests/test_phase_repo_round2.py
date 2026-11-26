@@ -324,6 +324,43 @@ class TestRound2Endpoints(unittest.TestCase):
                 self.assertEqual(highlights[0], "Remoto · España (Madrid)")
                 self.assertFalse(highlights[0].startswith("Remoto · Remoto"))
 
+    def test_best_match_sorting_prefers_high_skill_match_over_legacy_low_rank_score(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            prof_dir = tmp / ".claude" / "skills" / "job-application-assistant"
+            prof_dir.mkdir(parents=True, exist_ok=True)
+            (prof_dir / "01-candidate-profile.md").write_text(
+                "### Technical Skills\n- **Primary:** Python, FastAPI, Docker, SQL\n",
+                encoding="utf-8",
+            )
+            seen_file = tmp / "seen_jobs.json"
+            seen_file.write_text(
+                json.dumps({
+                    "seen": {
+                        "legacy-low": {
+                            "title": "Legacy Low Rank Role",
+                            "company": "OldCo",
+                            "url": "https://example.org/legacy",
+                            "rank_score": 18,
+                            "skills": ["COBOL"],
+                        },
+                        "unscored-high": {
+                            "title": "Senior Python FastAPI Engineer",
+                            "company": "ModernAI",
+                            "url": "https://jobs.ashbyhq.com/modernai/1",
+                            "rank_score": None,
+                            "skills": ["Python", "FastAPI", "Docker", "SQL"],
+                        },
+                    }
+                }),
+                encoding="utf-8",
+            )
+            with patch.object(server, "ROOT", tmp):
+                server._OFFERS_CACHE["key"] = None
+                offers = server.read_offers(str(seen_file))
+            self.assertEqual([o["key"] for o in offers], ["unscored-high", "legacy-low"])
+            self.assertGreaterEqual(offers[0]["unified_match_pct"], 80.0)
+
 
 if __name__ == "__main__":
     unittest.main()
