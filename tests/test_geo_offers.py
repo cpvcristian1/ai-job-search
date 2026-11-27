@@ -175,6 +175,35 @@ class TestGeoOffers(unittest.TestCase):
         self.assertEqual(len(vigo_drill["offers"]), 1)
         self.assertEqual(vigo_drill["offers"][0]["key"], "k3")
 
+        multi_hub = go.build_offers_map_payload(offers, hub_id="es-madrid,es-vigo")
+        self.assertEqual({o["key"] for o in multi_hub["offers"]}, {"k1", "k2", "k3"})
+        self.assertEqual(multi_hub["visible_offers_count"], 3)
+
+    def test_map_query_matches_description_and_ats_label(self):
+        offers = [
+            {
+                "key": "d1",
+                "title": "Backend Engineer",
+                "company": "Acme",
+                "location": "Madrid, Spain",
+                "description": "Integration with Google Cloud Pub/Sub and BigQuery.",
+                "url": "https://boards.greenhouse.io/acme/jobs/1",
+                "portal": "ats",
+            },
+            {
+                "key": "d2",
+                "title": "Frontend Engineer",
+                "company": "Beta",
+                "location": "Barcelona, Spain",
+                "description": "React and TypeScript dashboard.",
+                "url": "https://boards.greenhouse.io/beta/jobs/2",
+                "portal": "ats",
+            },
+        ]
+        res = go.build_offers_map_payload(offers, query="Google")
+        self.assertEqual([o["key"] for o in res["offers"]], ["d1"])
+        self.assertEqual(res["total_offers"], 1)
+
 
 class TestAtsScanNewProviders(unittest.TestCase):
     def test_scan_personio_xml(self):
@@ -285,6 +314,20 @@ class TestMapAndDescribeHttpEndpoints(unittest.TestCase):
         self.assertEqual(data["offers"][0]["key"], "offer-md-1")
         self.assertEqual(data["offers"][0]["hiring_jurisdiction"], "Remoto · España (Madrid)")
         self.assertEqual(data["clusters"][0]["id"], "es-madrid")
+
+    def test_map_endpoint_pagination_offset_and_has_more(self):
+        status, p0 = self._get("/api/offers/map?limit=1&offset=0")
+        self.assertEqual(status, 200)
+        self.assertEqual(len(p0["offers"]), 1)
+        self.assertEqual(p0["offset"], 0)
+        self.assertTrue(p0["has_more"])
+
+        status, p1 = self._get("/api/offers/map?limit=1&offset=1")
+        self.assertEqual(status, 200)
+        self.assertEqual(len(p1["offers"]), 1)
+        self.assertEqual(p1["offset"], 1)
+        self.assertFalse(p1["has_more"])
+        self.assertNotEqual(p0["offers"][0]["key"], p1["offers"][0]["key"])
 
     def test_describe_endpoint_returns_scan_and_404_when_missing(self):
         status, data = self._get("/api/offers/describe?key=offer-md-1")

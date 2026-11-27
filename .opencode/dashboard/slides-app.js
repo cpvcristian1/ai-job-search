@@ -59,12 +59,19 @@
     mapStatusText: '',
     listOffers: [],
     listVisibleCount: 25,
+    listTotalFiltered: 0,
+    listOffset: 0,
+    listLoadingMore: false,
     dismissedKeys: new Set(loadDismissedKeys()),
     sheetOpen: false,
     sheetMode: 'zone', // 'zone' | 'favorites'
     sheetTitle: '',
+    sheetMeta: null,
     sheetOffers: [],
+    sheetOffset: 0,
+    sheetTotalVisible: 0,
     sheetLoading: false,
+    sheetLoadingMore: false,
     favorites: [],
     favoriteKeys: new Set(),
     savedSearches: [],
@@ -569,13 +576,23 @@
     syncSlide3FilterChips();
   }
 
-  async function openZoneSheet(meta) {
+  async function openZoneSheet(meta, append = false) {
+    if (!meta) return;
+    if (append && state.sheetLoadingMore) return;
+    const baseCity = (meta.remoteOnly && state.filterSpain) ? 'Remoto en España' : (meta.city || 'Zona');
     state.sheetMode = 'zone';
     state.sheetOpen = true;
-    state.sheetLoading = true;
-    const baseCity = (meta.remoteOnly && state.filterSpain) ? 'Remoto en España' : (meta.city || 'Zona');
-    state.sheetTitle = `${baseCity} · ${meta.count || ''} ofertas`;
-    state.sheetOffers = [];
+    state.sheetMeta = meta;
+    if (!append) {
+      state.sheetLoading = true;
+      state.sheetLoadingMore = false;
+      state.sheetOffset = 0;
+      state.sheetTotalVisible = Number(meta.count || 0);
+      state.sheetTitle = `${baseCity} · ${meta.count || ''} ofertas`;
+      state.sheetOffers = [];
+    } else {
+      state.sheetLoadingMore = true;
+    }
     renderBottomSheet();
 
     const params = new URLSearchParams();
@@ -586,7 +603,9 @@
     if (state.filterNewOnly) params.set('new_only', '1');
     if (meta.remoteOnly || state.filterRemote) {
       params.set('remote', '1');
-    } else if (meta.hubId && (!meta.hubIds || meta.hubIds.length === 1)) {
+    } else if (meta.hubIds && meta.hubIds.length) {
+      params.set('hub_id', meta.hubIds.join(','));
+    } else if (meta.hubId) {
       params.set('hub_id', meta.hubId);
     }
     if (state.hideNoise) {
@@ -594,22 +613,32 @@
       params.set('hide_ghosts', '1');
     }
     params.set('compact', '1');
-    params.set('limit', '40');
+    params.set('limit', '50');
+    params.set('offset', String(state.sheetOffset));
     params.set('sort', 'best_match');
 
     try {
       const data = await api('/api/offers/map?' + params.toString());
-      let list = Array.isArray(data && data.offers) ? data.offers : [];
-      if (meta.hubIds && meta.hubIds.length > 1) {
-        const allowed = new Set(meta.hubIds);
-        const sub = list.filter(o => o.geo && allowed.has(o.geo.hub_id));
-        if (sub.length) list = sub;
+      const list = Array.isArray(data && data.offers) ? data.offers : [];
+      const seen = new Set(state.sheetOffers.map(offerFavKey).filter(Boolean));
+      const next = append ? state.sheetOffers.slice() : [];
+      for (const item of list) {
+        const k = offerFavKey(item);
+        if (k && seen.has(k)) continue;
+        if (k) seen.add(k);
+        next.push(item);
       }
-      state.sheetOffers = list.slice(0, 35);
+      state.sheetOffers = next;
+      state.sheetOffset += list.length;
+      state.sheetTotalVisible = Number(
+        (data && data.visible_offers_count != null) ? data.visible_offers_count : state.sheetOffers.length
+      );
+      state.sheetTitle = `${baseCity} · ${state.sheetTotalVisible.toLocaleString('es-ES')} ofertas`;
     } catch (e) {
       showToast('Error cargando ofertas de zona: ' + e.message);
     } finally {
       state.sheetLoading = false;
+      state.sheetLoadingMore = false;
       renderBottomSheet();
     }
   }
@@ -620,8 +649,18 @@
     if (el) el.classList.remove('open');
   }
 
-  async function loadListOffers() {
-    state.mapLoading = true;
+  async function loadListOffers(append = false) {
+    if (append && state.listLoadingMore) return;
+    if (!append) {
+      state.listOffers = [];
+      state.listOffset = 0;
+      state.listVisibleCount = 25;
+      state.listTotalFiltered = 0;
+      state.listLoadingMore = false;
+      state.mapLoading = true;
+    } else {
+      state.listLoadingMore = true;
+    }
     render();
     await bootReadyPromise;
     const params = new URLSearchParams();
@@ -636,14 +675,31 @@
       params.set('hide_ghosts', '1');
     }
     params.set('limit', '60');
+    params.set('offset', String(state.listOffset));
     try {
       const data = await api('/api/offers?' + params.toString());
-      state.listOffers = Array.isArray(data && data.offers) ? data.offers : [];
+      const batch = Array.isArray(data && data.offers) ? data.offers : [];
+      state.listTotalFiltered = Number((data && data.total_filtered != null) ? data.total_filtered : batch.length);
+      state.listOffset += batch.length;
+      if (append) {
+        const seen = new Set(state.listOffers.map(offerFavKey).filter(Boolean));
+        const merged = state.listOffers.slice();
+        for (const item of batch) {
+          const k = offerFavKey(item);
+          if (k && seen.has(k)) continue;
+          if (k) seen.add(k);
+          merged.push(item);
+        }
+        state.listOffers = merged;
+      } else {
+        state.listOffers = batch;
+      }
       if (data && typeof data.new_count_3d === 'number') state.newOffersCount3d = data.new_count_3d;
     } catch (e) {
       showToast('Error cargando lista: ' + e.message);
     } finally {
       state.mapLoading = false;
+      state.listLoadingMore = false;
       render();
     }
   }
@@ -1784,20 +1840,24 @@
     }
 
     const visible = getVisibleListOffers();
+    const hasMoreServer = state.listOffset < state.listTotalFiltered;
     if (!visible.length) {
       return {
         bodyHtml: `${controlsHtml}
           <div class="glass-card" style="text-align:center; padding:26px; display:flex; flex-direction:column; gap:12px; align-items:center;">
-            <h2 class="slide-h2">Ya revisaste todas las ofertas de esta vista</h2>
+            <h2 class="slide-h2">${hasMoreServer ? 'Estas ofertas ya están guardadas o descartadas' : 'Ya revisaste todas las ofertas de esta vista'}</h2>
             <p class="slide-lead" style="margin:0;">Tienes ${state.favorites.length} guardadas en favoritos y ${state.dismissedKeys.size} descartadas.</p>
-            ${state.dismissedKeys.size ? `<button id="btnResetDismissed" class="btn-primary" style="width:auto; min-height:44px; font-size:14px;">Recuperar descartadas</button>` : ''}
+            ${hasMoreServer ? `<button id="btnLoadMoreListEmpty" class="btn-primary" style="width:auto; min-height:44px; font-size:14px;" ${state.listLoadingMore ? 'disabled' : ''}>${state.listLoadingMore ? 'Cargando más...' : 'Cargar más ofertas'}</button>` : ''}
+            ${state.dismissedKeys.size ? `<button id="btnResetDismissed" class="btn-soft" style="width:auto; min-height:44px; font-size:14px;">Recuperar descartadas</button>` : ''}
           </div>`,
         footerHtml: `<button id="btnSwitchToMapFooter" class="btn-soft" style="width:100%;">${I.svg('mapPin', '', 18)} Explorar en el mapa</button>`,
       };
     }
 
     const slice = visible.slice(0, state.listVisibleCount);
-    const remainingCount = visible.length - slice.length;
+    const totalRemaining = Math.max(0, (visible.length - slice.length) + Math.max(0, state.listTotalFiltered - state.listOffset));
+    const listHeaderTotal = (state.listTotalFiltered || visible.length).toLocaleString('es-ES');
+    const listHeaderExtra = state.listTotalFiltered > visible.length ? ` (${visible.length} cargadas)` : '';
     const cardsHtml = slice.map((o, idx) => {
       const mPct = Math.round(Number(o.unified_match_pct || o.rank_score || o.keyword_coverage_pct || 72));
       const sSal = formatSalary(o.salary);
@@ -1839,7 +1899,7 @@
     return {
       bodyHtml: `${controlsHtml}
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
-          <span class="slide-caption" style="font-weight:700;">${visible.length} ofertas para ti</span>
+          <span class="slide-caption" style="font-weight:700;">${listHeaderTotal} ofertas encontradas${listHeaderExtra}</span>
           <span class="slide-caption" style="font-size:12px;">Desliza → Favorito · ← Descartar</span>
         </div>
         ${state.dismissedKeys.size ? `
@@ -1847,8 +1907,8 @@
             <button id="btnResetDismissed" type="button" class="btn-link-subtle" style="font-size:12.5px; padding:2px 6px;">Recuperar ${state.dismissedKeys.size} descartadas</button>
           </div>` : ''}
         <div class="offer-swipe-list" data-no-swipe="1">${cardsHtml}</div>`,
-      footerHtml: remainingCount > 0
-        ? `<button id="btnShowMoreList" class="btn-primary">Mostrar más ofertas (${remainingCount} restantes)</button>`
+      footerHtml: totalRemaining > 0
+        ? `<button id="btnShowMoreList" class="btn-primary" ${state.listLoadingMore ? 'disabled' : ''}>${state.listLoadingMore ? 'Cargando más ofertas...' : `Mostrar más ofertas (${totalRemaining.toLocaleString('es-ES')} restantes)`}</button>`
         : `<button id="btnSwitchToMapFooter" class="btn-soft" style="width:100%;">${I.svg('mapPin', '', 18)} Explorar en el mapa</button>`,
     };
   }
@@ -2296,6 +2356,12 @@
             </div>`).join('')}
         </div>` : ''}` : '';
 
+    const sheetRemaining = state.sheetMode === 'zone' ? Math.max(0, state.sheetTotalVisible - state.sheetOffset) : 0;
+    const sheetLoadMoreHtml = sheetRemaining > 0 ? `
+      <button id="btnLoadMoreSheet" class="btn-primary" style="width:100%; min-height:46px; margin-top:4px;" ${state.sheetLoadingMore ? 'disabled' : ''}>
+        ${state.sheetLoadingMore ? 'Cargando más ofertas...' : `Cargar más ofertas (${sheetRemaining.toLocaleString('es-ES')} restantes)`}
+      </button>` : '';
+
     body.innerHTML = favActionsHtml + state.sheetOffers.map((o, idx) => {
       const mPct = Math.round(Number(o.unified_match_pct || o.rank_score || 75));
       const fav = isFavorite(o);
@@ -2329,7 +2395,10 @@
             Ver oferta y encaje ${I.svg('arrowRight', '', 17)}
           </button>
         </div>`;
-    }).join('');
+    }).join('') + sheetLoadMoreHtml;
+
+    const bLoadMoreSheet = document.getElementById('btnLoadMoreSheet');
+    if (bLoadMoreSheet) bLoadMoreSheet.onclick = () => { if (state.sheetMeta) openZoneSheet(state.sheetMeta, true); };
 
     const bCheckFav = document.getElementById('btnCheckFavLinks');
     if (bCheckFav) bCheckFav.onclick = checkFavoriteLinksNow;
@@ -2540,7 +2609,7 @@
         const idx = Number(btn.getAttribute('data-drawer-fav-idx'));
         const off = state.favorites[idx];
         if (off) {
-          closeDrawer();
+          closeSettingsDrawer();
           selectOfferAndInspect(off, state.favorites, idx);
         }
       };
@@ -2766,7 +2835,30 @@
     const bRestoreChip = document.getElementById('btnRestoreDismissedChip');
     if (bRestoreChip) bRestoreChip.onclick = resetDismissedOffers;
     const bShowMore = document.getElementById('btnShowMoreList');
-    if (bShowMore) bShowMore.onclick = () => { state.listVisibleCount += 25; render(); };
+    if (bShowMore) {
+      bShowMore.onclick = () => {
+        const visibleCount = getVisibleListOffers().length;
+        if (state.listVisibleCount + 25 <= visibleCount) {
+          state.listVisibleCount += 25;
+          render();
+        } else if (state.listOffset < state.listTotalFiltered && !state.listLoadingMore) {
+          state.listVisibleCount += 25;
+          loadListOffers(true);
+        } else if (visibleCount > state.listVisibleCount) {
+          state.listVisibleCount = visibleCount;
+          render();
+        }
+      };
+    }
+    const bLoadMoreEmpty = document.getElementById('btnLoadMoreListEmpty');
+    if (bLoadMoreEmpty) {
+      bLoadMoreEmpty.onclick = () => {
+        if (!state.listLoadingMore) {
+          state.listVisibleCount += 25;
+          loadListOffers(true);
+        }
+      };
+    }
     const bMapFoot = document.getElementById('btnSwitchToMapFooter');
     if (bMapFoot) bMapFoot.onclick = () => { state.browseMode = 'map'; render(); loadMapOffers(); };
 

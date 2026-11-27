@@ -174,9 +174,9 @@ def _iso_date(value):
 
 
 def _validate_greenhouse_token(token: str) -> None:
-    """Ensure token contains only safe characters; abort before building URL."""
+    """Ensure token contains only safe characters (allowing domain slugs like ecosia.org); abort before building URL."""
     import re
-    if not re.fullmatch(r"[A-Za-z0-9_-]+", token):
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+", token) or ".." in token or token.startswith("."):
         raise ValueError("Greenhouse token contains invalid characters: %r" % token)
 
 
@@ -767,7 +767,10 @@ def scan_all(boards, company_filter=None, limit=None, delay=POLITE_DELAY_SECONDS
         for idx, board in enumerate(prov_boards):
             if idx > 0 and delay:
                 time.sleep(min(float(delay), 0.35 if len(prov_boards) > 5 else float(delay)))
-            found, error = scan_board(board)
+            try:
+                found, error = scan_board(board)
+            except Exception as exc:
+                found, error = [], str(exc)
             if error:
                 p_fail.append({"company": board["company"], "error": error})
                 if "HTTP 404" not in str(error):

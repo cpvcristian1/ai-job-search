@@ -563,6 +563,8 @@ def build_offers_map_payload(
                 str(item.get("company") or ""),
                 str(item.get("location") or ""),
                 str(item.get("hiring_jurisdiction") or ""),
+                str(item.get("description") or "")[:400],
+                str(item.get("ats_label") or ""),
                 str(item.get("ats_provider") or ""),
                 " ".join(str(s) for s in (item.get("skills") or [])),
                 " ".join(str(s) for s in (item.get("matched_skills") or [])),
@@ -650,7 +652,8 @@ def build_offers_map_payload(
 
     clusters.sort(key=lambda c: (0 if c["country"] == "España" else 1, -c["count"], -c["avg_match_pct"]))
 
-    visible_offers = [o for o in sorted_all if not hub_low or o["geo"]["hub_id"].lower() == hub_low]
+    hub_set = {h.strip().lower() for h in hub_low.split(",") if h.strip()} if hub_low else set()
+    visible_offers = [o for o in sorted_all if not hub_set or o["geo"]["hub_id"].lower() in hub_set]
 
     return {
         "ok": True,

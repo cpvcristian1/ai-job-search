@@ -1903,6 +1903,10 @@ class Handler(BaseHTTPRequestHandler):
                 limit_n = min(250, max(0, int(limit_raw))) if limit_raw else (40 if compact else 250)
             except ValueError:
                 limit_n = 40 if compact else 250
+            try:
+                offset_n = max(0, int(qs.get("offset", ["0"])[0]))
+            except ValueError:
+                offset_n = 0
             if only_spain or exclude_terms or hide_recruiters or hide_ghosts or hide_dealbreakers or new_only_m:
                 filtered_map = []
                 for o in offers:
@@ -1940,7 +1944,10 @@ class Handler(BaseHTTPRequestHandler):
                 only_direct_ats=only_direct_ats,
                 sort_by=sort_by,
             )
-            payload["offers"] = (payload.get("offers") or [])[:limit_n]
+            all_visible = payload.get("offers") or []
+            payload["offers"] = all_visible[offset_n: offset_n + limit_n] if limit_n > 0 else []
+            payload["offset"] = offset_n
+            payload["has_more"] = (offset_n + len(payload["offers"])) < int(payload.get("visible_offers_count") or len(all_visible))
             if compact:
                 payload["clusters"] = [
                     {k: v for k, v in c.items() if k != "offer_keys"}
