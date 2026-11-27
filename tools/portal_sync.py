@@ -332,6 +332,7 @@ def sync_all_portals(
                 "title": title,
                 "company": company or None,
                 "url": url or None,
+                "discovered_at": today,
                 "first_seen": off.get("posted_date") or today,
                 "posted_date": off.get("posted_date"),
                 "last_seen": today,

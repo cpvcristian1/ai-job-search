@@ -47,6 +47,8 @@
     browseMode: 'map', // 'map' | 'list'
     filterSpain: false,
     filterRemote: false,
+    filterNewOnly: false,
+    newOffersCount3d: 0,
     hideNoise: false,
     searchQuery: '',
     mapLoading: false,
@@ -362,7 +364,15 @@
           .then(d => { if (d && Array.isArray(d.searches)) state.savedSearches = d.searches; })
           .catch(() => {});
         api('/api/pipeline/summary', {}, 4000)
-          .then(d => { if (d && d.ok) state.pipelineSummary = d; })
+          .then(d => {
+            if (d && d.ok) {
+              state.pipelineSummary = d;
+              if (typeof d.new_offers_3d === 'number') {
+                state.newOffersCount3d = d.new_offers_3d;
+                if (state.slide === 2) render();
+              }
+            }
+          })
           .catch(() => {});
         api('/api/favorites', {}, 4000)
           .then(d => {
@@ -480,6 +490,7 @@
     if (parsedQ.exclude) params.set('exclude', parsedQ.exclude);
     if (state.filterSpain) params.set('spain', '1');
     if (state.filterRemote) params.set('remote', '1');
+    if (state.filterNewOnly) params.set('new_only', '1');
     if (state.hideNoise) {
       params.set('hide_recruiters', '1');
       params.set('hide_ghosts', '1');
@@ -514,9 +525,10 @@
   }
 
   function isFilterChipActive(id) {
-    if (id === 'all') return !state.filterSpain && !state.filterRemote;
+    if (id === 'all') return !state.filterSpain && !state.filterRemote && !state.filterNewOnly;
     if (id === 'es') return Boolean(state.filterSpain);
     if (id === 'remote') return Boolean(state.filterRemote);
+    if (id === 'new3d') return Boolean(state.filterNewOnly);
     return false;
   }
 
@@ -566,6 +578,7 @@
     if (parsedQ.q) params.set('q', parsedQ.q);
     if (parsedQ.exclude) params.set('exclude', parsedQ.exclude);
     if (state.filterSpain) params.set('spain', '1');
+    if (state.filterNewOnly) params.set('new_only', '1');
     if (meta.remoteOnly || state.filterRemote) {
       params.set('remote', '1');
     } else if (meta.hubId && (!meta.hubIds || meta.hubIds.length === 1)) {
@@ -612,6 +625,7 @@
     if (parsedQ.exclude) params.set('exclude', parsedQ.exclude);
     if (state.filterSpain) params.set('spain', '1');
     if (state.filterRemote) params.set('remote', '1');
+    if (state.filterNewOnly) params.set('new_only', '1');
     if (state.hideNoise) {
       params.set('hide_recruiters', '1');
       params.set('hide_ghosts', '1');
@@ -620,6 +634,7 @@
     try {
       const data = await api('/api/offers?' + params.toString());
       state.listOffers = Array.isArray(data && data.offers) ? data.offers : [];
+      if (data && typeof data.new_count_3d === 'number') state.newOffersCount3d = data.new_count_3d;
     } catch (e) {
       showToast('Error cargando lista: ' + e.message);
     } finally {
@@ -1348,7 +1363,10 @@
       state.syncStatus = sy;
       if (db && db.dealbreakers) state.dealbreakers = db.dealbreakers;
       if (doc && doc.ok) state.portalDoctor = doc;
-      if (sum && sum.ok) state.pipelineSummary = sum;
+      if (sum && sum.ok) {
+        state.pipelineSummary = sum;
+        if (typeof sum.new_offers_3d === 'number') state.newOffersCount3d = sum.new_offers_3d;
+      }
       if (stg && typeof stg === 'object') state.drawerSettings = stg;
       renderDrawer();
     } catch (_) {}
@@ -1595,6 +1613,18 @@
           <span style="color:var(--accent);">${I.svg('chevronRight', '', 22)}</span>
         </button>
 
+        <button id="cardGoNewOffers" class="choice-card">
+          <div class="easont-icon-box" style="background:rgba(16,185,129,0.16); color:var(--ok);">${I.svg('refresh', '', 26)}</div>
+          <div style="flex:1; min-width:0;">
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+              <span style="font-size:18px; font-weight:800;">Nuevas ofertas (3 días)</span>
+              ${state.newOffersCount3d > 0 ? `<span class="pill-badge pill-badge--ok">${state.newOffersCount3d} nuevas</span>` : ''}
+            </div>
+            <div class="slide-caption">Vacantes recién añadidas; se mantienen en este apartado durante 3 días.</div>
+          </div>
+          <span style="color:var(--accent);">${I.svg('chevronRight', '', 22)}</span>
+        </button>
+
         <div class="glass-card" style="display:flex; flex-direction:column; gap:10px;">
           <div style="display:flex; align-items:center; gap:12px;">
             <div class="easont-icon-box" style="width:44px; height:44px;">${I.svg('link', '', 22)}</div>
@@ -1642,6 +1672,7 @@
       <div class="chip-row">
         ${[
           { id: 'all', label: 'Todos' },
+          { id: 'new3d', label: 'Nuevas (3d)' },
           { id: 'es', label: 'España' },
           { id: 'remote', label: 'Remoto' },
         ].map(f => `
@@ -1741,6 +1772,7 @@
               <span class="pill-badge pill-badge--ok" style="flex-shrink:0;">${mPct}%</span>
             </div>
             <div class="chip-row">
+              ${o.is_new_3d ? `<span class="pill-badge pill-badge--ok">Nueva · ${Number(o.new_days_left || 3)}d</span>` : ''}
               <span class="chip">${I.svg('mapPin', '', 14)} ${esc(o.hiring_jurisdiction || o.location || 'Remoto / España')}</span>
               ${sSal ? `<span class="chip chip--ok">${esc(sSal)}</span>` : ''}
               ${o.is_direct_ats ? `<span class="chip chip--ok">${I.svg('shieldCheck', '', 14)} Web directa</span>` : ''}
@@ -2195,8 +2227,9 @@
               </button>
             </div>
           </div>
-          ${(stLabel || sSal || o.ghost_reason || (o.dealbreaker_violations && o.dealbreaker_violations.length) || o.is_recruiter) ? `
+          ${(o.is_new_3d || stLabel || sSal || o.ghost_reason || (o.dealbreaker_violations && o.dealbreaker_violations.length) || o.is_recruiter) ? `
             <div class="chip-row">
+              ${o.is_new_3d ? `<span class="pill-badge pill-badge--ok">Nueva · ${Number(o.new_days_left || 3)}d</span>` : ''}
               ${stLabel ? `<span class="${stClass}">${stLabel}</span>` : ''}
               ${sSal ? `<span class="chip chip--ok">${esc(sSal)}</span>` : ''}
               ${o.is_recruiter ? `<span class="pill-badge pill-badge--warn">Intermediario</span>` : ''}
@@ -2521,11 +2554,21 @@
     if (bSaveSt) bSaveSt.onclick = saveStoriesFromSlide1;
 
     const cMap = document.getElementById('cardGoMap');
-    if (cMap) cMap.onclick = () => { state.browseMode = 'map'; goSlide(3); };
+    if (cMap) cMap.onclick = () => { state.filterNewOnly = false; state.browseMode = 'map'; goSlide(3); };
     const fMap = document.getElementById('btnFooterMap');
-    if (fMap) fMap.onclick = () => { state.browseMode = 'map'; goSlide(3); };
+    if (fMap) fMap.onclick = () => { state.filterNewOnly = false; state.browseMode = 'map'; goSlide(3); };
     const cList = document.getElementById('cardGoList');
-    if (cList) cList.onclick = () => { state.browseMode = 'list'; goSlide(3); };
+    if (cList) cList.onclick = () => { state.filterNewOnly = false; state.browseMode = 'list'; goSlide(3); };
+    const cNew = document.getElementById('cardGoNewOffers');
+    if (cNew) {
+      cNew.onclick = () => {
+        state.filterNewOnly = true;
+        state.filterSpain = false;
+        state.filterRemote = false;
+        state.browseMode = 'list';
+        goSlide(3);
+      };
+    }
     const bUrl = document.getElementById('btnInspectUrl');
     if (bUrl) bUrl.onclick = () => inspectLinkedInInput(document.getElementById('linkedinUrlInput').value);
     const bHm = document.getElementById('btnGoHiddenMarket');
@@ -2572,10 +2615,13 @@
         if (f === 'all') {
           state.filterSpain = false;
           state.filterRemote = false;
+          state.filterNewOnly = false;
         } else if (f === 'es') {
           state.filterSpain = !state.filterSpain;
         } else if (f === 'remote') {
           state.filterRemote = !state.filterRemote;
+        } else if (f === 'new3d') {
+          state.filterNewOnly = !state.filterNewOnly;
         }
         syncSlide3FilterChips();
         if (state.browseMode === 'map') loadMapOffers();
@@ -2604,7 +2650,7 @@
       };
     }
     const clrList = document.getElementById('btnClearListFilter');
-    if (clrList) clrList.onclick = () => { state.searchQuery = ''; state.filterSpain = false; state.filterRemote = false; loadListOffers(); };
+    if (clrList) clrList.onclick = () => { state.searchQuery = ''; state.filterSpain = false; state.filterRemote = false; state.filterNewOnly = false; loadListOffers(); };
     const bSavePreset = document.getElementById('btnSaveSearchPreset');
     if (bSavePreset) bSavePreset.onclick = saveCurrentSearchPreset;
     document.querySelectorAll('[data-preset-id]').forEach(btn => {

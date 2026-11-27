@@ -179,6 +179,42 @@ class TestRound3DashboardEndpoints(unittest.TestCase):
                     self.assertEqual(c3, 200)
                     self.assertTrue(nres["ok"])
 
+    def test_new_offers_three_day_window_and_expiry(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            (tmp / ".opencode" / "dashboard").mkdir(parents=True, exist_ok=True)
+            today = datetime.now().date()
+            seen_file = tmp / "seen_jobs.json"
+            seen_file.write_text(
+                json.dumps({
+                    "seen": {
+                        "fresh-0": {"title": "Today Job", "company": "A", "url": "https://x/0", "discovered_at": today.isoformat()},
+                        "fresh-1": {"title": "Yesterday Job", "company": "B", "url": "https://x/1", "discovered_at": (today - timedelta(days=1)).isoformat()},
+                        "fresh-2": {"title": "TwoDaysAgo Job", "company": "C", "url": "https://x/2", "discovered_at": (today - timedelta(days=2)).isoformat()},
+                        "expired-3": {"title": "ThreeDaysAgo Expired", "company": "D", "url": "https://x/3", "discovered_at": (today - timedelta(days=3)).isoformat()},
+                        "expired-7": {"title": "Old Job", "company": "E", "url": "https://x/7", "discovered_at": (today - timedelta(days=7)).isoformat()},
+                    }
+                }),
+                encoding="utf-8",
+            )
+            with patch.object(server, "ROOT", str(tmp)), \
+                 patch.object(server, "seen_jobs_path", return_value=str(seen_file)):
+                server._OFFERS_CACHE["key"] = None
+                all_offers = server.read_offers(str(seen_file))
+                by_k = {o["key"]: o for o in all_offers}
+                self.assertTrue(by_k["fresh-0"]["is_new_3d"])
+                self.assertEqual(by_k["fresh-0"]["new_days_left"], 3)
+                self.assertTrue(by_k["fresh-2"]["is_new_3d"])
+                self.assertEqual(by_k["fresh-2"]["new_days_left"], 1)
+                self.assertFalse(by_k["expired-3"]["is_new_3d"])
+                self.assertFalse(by_k["expired-7"]["is_new_3d"])
+
+                code, res_new = self._get("/api/offers?new_only=1")
+                self.assertEqual(code, 200)
+                keys = {o["key"] for o in res_new.get("offers", [])}
+                self.assertEqual(keys, {"fresh-0", "fresh-1", "fresh-2"})
+                self.assertEqual(res_new.get("new_count_3d"), 3)
+
 
 if __name__ == "__main__":
     unittest.main()

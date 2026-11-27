@@ -841,8 +841,24 @@ def build_pipeline_summary(base_dir):
     pending_favs.sort(key=lambda x: -x["priority"])
 
     action_items = (followup_candidates[:2] + pending_favs[:3])[:4]
+    new_offers_3d = 0
+    try:
+        sp = seen_jobs_path()
+        if sp and os.path.isfile(sp):
+            cached_offers = _OFFERS_CACHE.get("offers")
+            if isinstance(cached_offers, list):
+                new_offers_3d = sum(1 for o in cached_offers if o.get("is_new_3d"))
+            else:
+                with open(sp, encoding="utf-8") as sf:
+                    sdoc = json.load(sf)
+                seen_map = sdoc.get("seen") if isinstance(sdoc, dict) else {}
+                if isinstance(seen_map, dict):
+                    new_offers_3d = sum(1 for e in seen_map.values() if isinstance(e, dict) and _new_offer_window(e, today, 3)[0])
+    except Exception:
+        new_offers_3d = 0
     return {
         "ok": True,
+        "new_offers_3d": new_offers_3d,
         "funnel": counts,
         "actions_today": {
             "favorites_not_applied": len(pending_favs),
@@ -1082,7 +1098,30 @@ def _offers_resume_context():
         return "", "empty"
 
 
+_READ_OFFERS_LOCK = threading.RLock()
+
+
+def _new_offer_window(entry, today_date, max_days=3):
+    """Return (is_new, days_left, discovered_str) for offers within max_days."""
+    disc = str(entry.get("discovered_at") or entry.get("first_seen") or entry.get("posted_date") or "").strip()[:10]
+    if not disc:
+        return False, 0, ""
+    try:
+        dt = date.fromisoformat(disc)
+    except ValueError:
+        return False, 0, disc
+    age_days = (today_date - dt).days
+    if 0 <= age_days < max_days:
+        return True, max_days - age_days, disc
+    return False, 0, disc
+
+
 def read_offers(path=None):
+    with _READ_OFFERS_LOCK:
+        return _read_offers_locked(path=path)
+
+
+def _read_offers_locked(path=None):
     is_default_path = path is None
     path = path or seen_jobs_path()
     if not path or not os.path.exists(path):
@@ -1096,9 +1135,10 @@ def read_offers(path=None):
     fb_events = feedback_ranker.load_feedback(ROOT)
     fb_scores = feedback_ranker.build_feature_scores(fb_events) if fb_events else {}
     fb_digest = hashlib.sha1(json.dumps(fb_events, sort_keys=True).encode("utf-8")).hexdigest()[:10] if fb_events else "0"
+    today_date = date.today()
     try:
         st = os.stat(path)
-        cache_key = ("v2-unified", os.path.abspath(path), st.st_mtime_ns, st.st_size, res_digest, rules_digest, fb_digest)
+        cache_key = ("v3-new3d", today_date.isoformat(), os.path.abspath(path), st.st_mtime_ns, st.st_size, res_digest, rules_digest, fb_digest)
         if _OFFERS_CACHE["key"] == cache_key and _OFFERS_CACHE["offers"] is not None:
             return _OFFERS_CACHE["offers"]
         if is_default_path and os.path.isfile(_OFFERS_DISK_CACHE):
@@ -1147,6 +1187,7 @@ def read_offers(path=None):
         if not isinstance(e, dict):
             continue
         raw_skills = [s for s in (e.get("skills") or []) if isinstance(s, str)]
+        is_new_3d, days_left_3d, disc_str = _new_offer_window(e, today_date, max_days=3)
         item = {
             "key": key,
             "title": e.get("title"),
@@ -1155,6 +1196,9 @@ def read_offers(path=None):
             "fit": e.get("fit"),
             "status": e.get("status"),
             "portal": e.get("portal"),
+            "discovered_at": disc_str,
+            "is_new_3d": is_new_3d,
+            "new_days_left": days_left_3d,
             "first_seen": e.get("first_seen") or e.get("posted_date"),
             "posted_date": e.get("posted_date") or e.get("first_seen"),
             "deadline": e.get("deadline"),
@@ -1628,13 +1672,26 @@ class Handler(BaseHTTPRequestHandler):
             hide_rec_f = (qs.get("hide_recruiters", [""])[0] or "").strip().lower() in ("1", "true", "yes")
             hide_gh_f = (qs.get("hide_ghosts", [""])[0] or "").strip().lower() in ("1", "true", "yes")
             hide_db_f = (qs.get("hide_dealbreakers", [""])[0] or "").strip().lower() in ("1", "true", "yes")
+            new_only_f = (qs.get("new_only", [""])[0] or "").strip().lower() in ("1", "true", "yes")
+            try:
+                new_days_f = max(1, int(qs.get("new_days", ["3"])[0] or "3"))
+            except ValueError:
+                new_days_f = 3
+            today_f = date.today()
             by_portal_counts = {}
+            new_count_3d = 0
             for o in offers:
                 p_name = str(o.get("portal") or "unknown")
                 by_portal_counts[p_name] = by_portal_counts.get(p_name, 0) + 1
-            if q or exclude_terms or portal_f or sen_f or wp_f or rem_f or spain_f or dir_f or hide_rec_f or hide_gh_f or hide_db_f:
+                if o.get("is_new_3d"):
+                    new_count_3d += 1
+            if q or exclude_terms or portal_f or sen_f or wp_f or rem_f or spain_f or dir_f or hide_rec_f or hide_gh_f or hide_db_f or new_only_f:
                 out_f = []
                 for o in offers:
+                    if new_only_f:
+                        is_recent = bool(o.get("is_new_3d")) if new_days_f == 3 else _new_offer_window(o, today_f, max_days=new_days_f)[0]
+                        if not is_recent:
+                            continue
                     if rem_f and not o.get("remote") and o.get("workplace") != "remote":
                         continue
                     if spain_f and not _is_spain_offer(o):
@@ -1684,6 +1741,7 @@ class Handler(BaseHTTPRequestHandler):
                 "empty": False,
                 "total_available": len(offers),
                 "total_filtered": len(filtered),
+                "new_count_3d": new_count_3d,
                 "by_portal": by_portal_counts,
                 "offers": slice_offers,
             })
@@ -1707,6 +1765,7 @@ class Handler(BaseHTTPRequestHandler):
             hide_recruiters = (qs.get("hide_recruiters", [""])[0] or "").strip().lower() in ("1", "true", "yes")
             hide_ghosts = (qs.get("hide_ghosts", [""])[0] or "").strip().lower() in ("1", "true", "yes")
             hide_dealbreakers = (qs.get("hide_dealbreakers", [""])[0] or "").strip().lower() in ("1", "true", "yes")
+            new_only_m = (qs.get("new_only", [""])[0] or "").strip().lower() in ("1", "true", "yes")
             sort_by = (qs.get("sort", ["best_match"])[0] or "best_match").strip()
             compact = (qs.get("compact", [""])[0] or "").strip().lower() in ("1", "true", "yes")
             limit_raw = (qs.get("limit", [""])[0] or "").strip()
@@ -1714,9 +1773,11 @@ class Handler(BaseHTTPRequestHandler):
                 limit_n = min(250, max(0, int(limit_raw))) if limit_raw else (40 if compact else 250)
             except ValueError:
                 limit_n = 40 if compact else 250
-            if only_spain or exclude_terms or hide_recruiters or hide_ghosts or hide_dealbreakers:
+            if only_spain or exclude_terms or hide_recruiters or hide_ghosts or hide_dealbreakers or new_only_m:
                 filtered_map = []
                 for o in offers:
+                    if new_only_m and not o.get("is_new_3d"):
+                        continue
                     if only_spain and not _is_spain_offer(o):
                         continue
                     if hide_recruiters and o.get("is_recruiter"):
@@ -1760,6 +1821,7 @@ class Handler(BaseHTTPRequestHandler):
                     "url", "portal", "remote", "workplace", "salary", "is_direct_ats",
                     "ats_provider", "ats_label", "unified_match_pct", "rank_score",
                     "keyword_coverage_pct", "matched_skills", "gap_skills", "skills", "geo",
+                    "discovered_at", "is_new_3d", "new_days_left",
                     "is_recruiter", "ghost_level", "ghost_reason", "dealbreaker_violations",
                 )
                 compact_offers = []
