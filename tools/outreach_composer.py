@@ -741,17 +741,21 @@ def build_proof_of_work_pitch(
     *,
     resume: dict[str, Any] | None = None,
     language: str = "es",
+    tone: str = "professional",
     use_ai: bool = False,
     gateway: lg.LLMGateway | None = None,
     root: Path | None = None,
 ) -> dict[str, Any]:
-    """Generate a direct 1-paragraph 'Proof of Work' pitch (ever-co/jobs anti-cover-letter pattern).
+    """Generate a direct 1-paragraph 'Proof of Work' pitch (ever-co/jobs + go-job tones).
 
     Uses candidate's verified `stories` or top project/experience without inventing metrics.
     """
     base_root = Path(root) if root else ROOT
     master = resume if isinstance(resume, dict) else resume_schema.load_or_build_master_resume(base_root, persist=False)
     is_es = (language or "es").lower().startswith("es")
+    tone_norm = (tone or "professional").strip().lower()
+    if tone_norm not in ("professional", "friendly", "concise"):
+        tone_norm = "professional"
 
     company = str((offer or {}).get("company") or "vuestro equipo").strip()
     role = str((offer or {}).get("title") or "este puesto").strip()
@@ -777,24 +781,47 @@ def build_proof_of_work_pitch(
 
     stack_txt = ", ".join(skills) if skills else (_resume_context_vars(master)["top_skill"])
     if is_es:
-        pitch = (
-            f"Hola equipo de {company}, me postulo a {role}. Lo último relevante que entregué fue {fact_summary}, "
-            f"trabajando con {stack_txt}. Prefiero ir directo a lo práctico: si necesitáis alguien que construya, "
-            f"valide en producción y resuelva bloqueos técnicos reales desde la primera semana, encantado de comentarlo."
-        )
+        if tone_norm == "concise":
+            pitch = (
+                f"{company} — {role}: lo último que llevé a producción fue {fact_summary} ({stack_txt}). "
+                f"Directo al grano: si encaja con lo que buscáis ahora mismo, podemos verlo en 15 min."
+            )
+        elif tone_norm == "friendly":
+            pitch = (
+                f"Hola equipo de {company}, me encantaría aportar en {role}. Hace poco construí {fact_summary} "
+                f"con {stack_txt} y disfruto mucho resolviendo retos prácticos en equipo. Si buscáis a alguien "
+                f"cercano y resolutivo desde el primer día, charlamos cuando queráis."
+            )
+        else:
+            pitch = (
+                f"Hola equipo de {company}, me postulo a {role}. Lo último relevante que entregué fue {fact_summary}, "
+                f"trabajando con {stack_txt}. Prefiero ir directo a lo práctico: si necesitáis alguien que construya, "
+                f"valide en producción y resuelva bloqueos técnicos reales desde la primera semana, encantado de comentarlo."
+            )
     else:
-        pitch = (
-            f"Hi {company} team, applying for {role}. The latest concrete system I shipped is {fact_summary} "
-            f"using {stack_txt}. Skipping formalities: if you want an engineer who ships cleanly, debugs production "
-            f"issues fast, and drives measurable results from week one, I'd love to talk."
-        )
+        if tone_norm == "concise":
+            pitch = (
+                f"{company} — {role}: recently shipped {fact_summary} ({stack_txt}). "
+                f"Happy to connect for 15 minutes if this aligns with your current priorities."
+            )
+        elif tone_norm == "friendly":
+            pitch = (
+                f"Hi {company} team! Really excited about {role}. I recently shipped {fact_summary} using {stack_txt} "
+                f"and love collaborating closely on practical production problems. Would be great to chat!"
+            )
+        else:
+            pitch = (
+                f"Hi {company} team, applying for {role}. The latest concrete system I shipped is {fact_summary} "
+                f"using {stack_txt}. Skipping formalities: if you want an engineer who ships cleanly, debugs production "
+                f"issues fast, and drives measurable results from week one, I'd love to talk."
+            )
 
     from_ai = False
     if use_ai:
         gw = gateway or lg.LLMGateway()
         if lg.gateway_is_alive(gw):
             prompt = (
-                f"Write a crisp 1-paragraph Proof-of-Work note (3-4 sentences max, {'Spanish' if is_es else 'English'}) "
+                f"Write a crisp 1-paragraph Proof-of-Work note (tone={tone_norm}, {'Spanish' if is_es else 'English'}) "
                 f"to apply for {role} at {company}.\n"
                 f"Verified work to highlight: {fact_summary}\n"
                 f"Relevant stack: {stack_txt}\n"
@@ -816,6 +843,7 @@ def build_proof_of_work_pitch(
     return {
         "ok": True,
         "pitch": pitch,
+        "tone": tone_norm,
         "source": source_kind,
         "from_ai": from_ai,
     }

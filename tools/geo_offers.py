@@ -568,7 +568,8 @@ def build_offers_map_payload(
                 " ".join(str(s) for s in (item.get("matched_skills") or [])),
                 " ".join(str(s) for s in (item.get("gap_skills") or [])),
             ]).lower()
-            if q_low not in hay:
+            or_terms = [part.strip() for part in q_low.split("|") if part.strip()] if "|" in q_low else [q_low]
+            if not any(term in hay for term in or_terms):
                 continue
 
         enriched.append(item)

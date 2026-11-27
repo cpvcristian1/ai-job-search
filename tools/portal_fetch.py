@@ -797,6 +797,164 @@ def _fetch_github_markdown(portal, query="", limit=25, opener=None):
     return out[:limit]
 
 
+def _fetch_hacker_job_dataset(portal, query="", limit=60, opener=None):
+    """Fetch structured monthly HN 'Who is Hiring?' JSONL dataset from hacker-job/hacker-job."""
+    index_url = str(portal.get("url") or "https://raw.githubusercontent.com/hacker-job/hacker-job/main/data/jobs/index.json").strip()
+    base_prefix = index_url.rsplit("/", 1)[0]
+    try:
+        raw_idx = _open(index_url, opener=opener)
+        idx_doc = json.loads(raw_idx.decode("utf-8", "replace"))
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        raise PortalError(f"{portal.get('id')}: error hacker-job index ({exc})")
+
+    # Support either index.json ({"months": ["2026-11", ...]}) or direct JSONL payload in tests
+    jsonl_text = ""
+    if isinstance(idx_doc, dict) and isinstance(idx_doc.get("months"), list) and idx_doc["months"]:
+        latest_month = str(idx_doc["months"][0]).strip()
+        month_url = f"{base_prefix}/{urllib.parse.quote(latest_month)}.json"
+        try:
+            raw_month = _open(month_url, opener=opener)
+            jsonl_text = raw_month.decode("utf-8", "replace")
+        except (urllib.error.URLError, OSError, ValueError) as exc:
+            raise PortalError(f"{portal.get('id')}: error hacker-job mes {latest_month} ({exc})")
+    elif isinstance(idx_doc, dict) and idx_doc.get("id"):
+        jsonl_text = raw_idx.decode("utf-8", "replace")
+
+    out = []
+    for line in jsonl_text.splitlines():
+        s = line.strip()
+        if not s:
+            continue
+        try:
+            row = json.loads(s)
+        except ValueError:
+            continue
+        if not isinstance(row, dict):
+            continue
+        company = str(row.get("company") or "").strip()
+        roles = [str(r).strip() for r in (row.get("roles") or []) if str(r).strip()]
+        text = str(row.get("text") or "").strip()
+        title = " / ".join(roles[:2]) if roles else (text.splitlines()[0][:120] if text else "")
+        if not title:
+            continue
+        oid = str(row.get("id") or "").strip()
+        m_url = re.search(r"https?://[^\s\)\]>\"']+", text)
+        apply_url = m_url.group(0).rstrip(".,;:") if m_url else (
+            f"https://news.ycombinator.com/item?id={oid}" if oid else "https://news.ycombinator.com/jobs"
+        )
+        sal = None
+        if row.get("salary_min") or row.get("salary_max"):
+            sal = {
+                "min": row.get("salary_min"),
+                "max": row.get("salary_max"),
+                "currency": str(row.get("salary_currency") or "USD"),
+            }
+        rem_type = str(row.get("remote_type") or "").strip().lower()
+        loc = str(row.get("location") or "").strip()
+        if not loc and isinstance(row.get("remote_regions"), list) and row["remote_regions"]:
+            loc = ", ".join(str(x) for x in row["remote_regions"][:3])
+        is_rem = rem_type == "remote" or "remote" in rem_type
+        out.append({
+            "title": title[:140],
+            "company": company if company and company.lower() != "unknown" else "HN Startup",
+            "url": apply_url,
+            "location": loc,
+            "remote": is_rem,
+            "workplace": rem_type or ("remote" if is_rem else None),
+            "posted_date": normalize_date(row.get("ts")),
+            "skills": [str(x).strip() for x in (row.get("tech_stack") or []) if str(x).strip()][:15],
+            "salary": sal,
+            "description": text[:2500],
+        })
+        if len(out) >= limit * 2:
+            break
+    return out[:limit]
+
+
+def _fetch_telegram_channel(portal, query="", limit=60, opener=None):
+    """Fetch job announcements from a public Telegram web preview (`https://t.me/s/<channel>`)."""
+    base_url = str(portal.get("url") or "").strip().split("?", 1)[0]
+    if not base_url:
+        raise PortalError(f"{portal.get('id')}: falta URL en telegram_channel")
+    max_pages = max(1, int(portal.get("max_pages") or 3))
+    default_comp = str(portal.get("default_company") or "Telegram Channel").strip()
+    default_loc = str(portal.get("default_location") or "España (Remoto)").strip()
+    is_always_remote = str(portal.get("remote") or "").lower() == "always"
+
+    out = []
+    seen_urls = set()
+    next_url = base_url
+    visited_urls = set()
+
+    for _ in range(max_pages):
+        if not next_url or next_url in visited_urls or len(out) >= limit:
+            break
+        visited_urls.add(next_url)
+        try:
+            raw = _open(next_url, opener=opener)
+            page_html = raw.decode("utf-8", "replace")
+        except (urllib.error.URLError, OSError, ValueError) as exc:
+            if out:
+                break
+            raise PortalError(f"{portal.get('id')}: error Telegram web ({exc})")
+
+        blocks = page_html.split('<div class="tgme_widget_message_wrap')[1:]
+        for blk in reversed(blocks):
+            m_txt = re.search(r'<div class="tgme_widget_message_text[^"]*"[^>]*>(.*?)</div>', blk, re.DOTALL)
+            if not m_txt:
+                continue
+            inner_html = m_txt.group(1)
+            links = [
+                html_lib.unescape(u).strip()
+                for u in re.findall(r'href=["\'](https?://[^"\']+)["\']', inner_html, flags=re.IGNORECASE)
+                if "t.me/" not in u.lower()
+            ]
+            if not links:
+                links = [
+                    u.strip()
+                    for u in re.findall(r'https?://[^\s<>"\'\)]+', inner_html)
+                    if "t.me/" not in u.lower()
+                ]
+            if not links:
+                continue
+            job_url = links[0]
+            if job_url in seen_urls:
+                continue
+
+            plain = html_lib.unescape(re.sub(r"<br\s*/?>", " ", inner_html))
+            plain = re.sub(r"<[^>]+>", " ", plain)
+            plain = re.sub(r"\s+", " ", plain).strip()
+            title = re.sub(r"\s*[-–—]\s*https?://\S+\s*$", "", plain).strip()
+            title = re.sub(r"https?://\S+", "", title).strip(" -–—|")
+            if not title or len(title) < 4:
+                continue
+
+            m_dt = re.search(r'<time[^>]+datetime=["\']([^"\']+)["\']', blk, flags=re.IGNORECASE)
+            posted = normalize_date(m_dt.group(1)) if m_dt else None
+
+            seen_urls.add(job_url)
+            out.append({
+                "title": title[:140],
+                "company": default_comp,
+                "url": job_url,
+                "location": default_loc,
+                "remote": is_always_remote or ("remot" in plain.lower()),
+                "posted_date": posted,
+                "description": plain[:2000],
+                "skills": [],
+            })
+            if len(out) >= limit:
+                break
+
+        before_ids = [int(m) for m in re.findall(r'\?before=(\d+)', page_html)]
+        if before_ids and len(out) < limit:
+            next_url = f"{base_url}?before={min(before_ids)}"
+        else:
+            next_url = ""
+
+    return out[:limit]
+
+
 def fetch_portal(portal, query="", limit=25, opener=None, runner=None):
     """Return the normalised offers of one portal.
 
@@ -811,6 +969,10 @@ def fetch_portal(portal, query="", limit=25, opener=None, runner=None):
         data = _fetch_github_hiring(portal, query, effective_limit, opener=opener)
     elif kind == "github_markdown":
         data = _fetch_github_markdown(portal, query, effective_limit, opener=opener)
+    elif kind == "hacker_job_dataset":
+        data = _fetch_hacker_job_dataset(portal, query, effective_limit, opener=opener)
+    elif kind == "telegram_channel":
+        data = _fetch_telegram_channel(portal, query, effective_limit, opener=opener)
     elif kind == "jobspy":
         data = _fetch_jobspy_optional(portal, query, effective_limit)
     elif kind == "cli":

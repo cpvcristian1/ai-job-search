@@ -88,6 +88,7 @@
 
     // Slide 6 (Apply)
     pitchText: '',
+    pitchTone: 'professional',
     pitchLoading: false,
 
     // Slide 7 (Interview)
@@ -99,6 +100,8 @@
     interviewEval: null,
     interviewEvalLoading: false,
     recordingVoice: false,
+    negotiationData: null,
+    negotiationLoading: false,
 
     // Slide 8 (Mercado Oculto)
     hmRole: 'Software / AI Engineer',
@@ -111,6 +114,8 @@
     drawerOpen: false,
     trackerRows: [],
     pipelineSummary: null,
+    marketTrends: null,
+    compareResult: null,
     drawerSettings: {},
     aiStatus: null,
     syncStatus: null,
@@ -1053,15 +1058,16 @@
     }
   }
 
-  async function loadProofOfWorkPitch(copyToClipboard) {
+  async function loadProofOfWorkPitch(copyToClipboard, customTone) {
     if (!state.selectedOffer) return;
+    if (customTone) state.pitchTone = customTone;
     state.pitchLoading = true;
     render();
     try {
       const res = await api('/api/outreach/pitch', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ offer: state.selectedOffer, language: 'es', use_ai: false }),
+        body: JSON.stringify({ offer: state.selectedOffer, language: 'es', tone: state.pitchTone, use_ai: false }),
       });
       if (res && res.pitch) {
         state.pitchText = res.pitch;
@@ -1079,6 +1085,42 @@
     } finally {
       state.pitchLoading = false;
       render();
+    }
+  }
+
+  async function loadNegotiationPlaybook() {
+    if (!state.selectedOffer) return;
+    state.negotiationLoading = true;
+    render();
+    try {
+      const res = await api('/api/interview/negotiation', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ offer: state.selectedOffer }),
+      });
+      if (res && res.ok) state.negotiationData = res;
+    } catch (e) {
+      showToast('Error preparando negociación: ' + e.message);
+    } finally {
+      state.negotiationLoading = false;
+      render();
+    }
+  }
+
+  async function compareFavoritesNow() {
+    if (!state.sheetOffers || state.sheetOffers.length < 2) return;
+    try {
+      const res = await api('/api/offers/compare', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ offers: state.sheetOffers.slice(0, 4) }),
+      });
+      if (res && res.ok) {
+        state.compareResult = res;
+        renderBottomSheet();
+      }
+    } catch (e) {
+      showToast('Error comparando ofertas: ' + e.message);
     }
   }
 
@@ -1349,7 +1391,7 @@
     state.drawerOpen = true;
     renderDrawer();
     try {
-      const [tr, ai, sy, db, doc, sum, stg] = await Promise.all([
+      const [tr, ai, sy, db, doc, sum, stg, trd] = await Promise.all([
         api('/api/tracker').catch(() => ({ rows: [] })),
         api('/api/ai/status').catch(() => null),
         api('/api/portals/sync-status').catch(() => null),
@@ -1357,6 +1399,7 @@
         api('/api/portals/doctor').catch(() => null),
         api('/api/pipeline/summary').catch(() => null),
         api('/api/settings').catch(() => ({})),
+        api('/api/market/trends').catch(() => null),
       ]);
       state.trackerRows = (tr && tr.rows) || [];
       state.aiStatus = ai;
@@ -1368,6 +1411,7 @@
         if (typeof sum.new_offers_3d === 'number') state.newOffersCount3d = sum.new_offers_3d;
       }
       if (stg && typeof stg === 'object') state.drawerSettings = stg;
+      if (trd && trd.ok) state.marketTrends = trd;
       renderDrawer();
     } catch (_) {}
   }
@@ -1681,8 +1725,11 @@
         <button id="btnToggleNoise" class="chip ${state.hideNoise ? 'chip--active' : ''}" aria-pressed="${state.hideNoise ? 'true' : 'false'}">
           ${I.svg('shieldCheck', '', 15)} Sin intermediarios
         </button>
-        ${(state.searchQuery.trim() || state.filterSpain || state.filterRemote || state.hideNoise)
+        ${(state.searchQuery.trim() || state.filterSpain || state.filterRemote || state.filterNewOnly || state.hideNoise)
           ? `<button id="btnSaveSearchPreset" class="chip" style="border-color:var(--accent-soft); color:var(--accent); font-weight:700;">+ Guardar búsqueda</button>`
+          : ''}
+        ${state.dismissedKeys.size
+          ? `<button id="btnRestoreDismissedChip" class="chip">${I.svg('refresh', '', 13)} Restaurar (${state.dismissedKeys.size})</button>`
           : ''}
       </div>
       ${state.savedSearches.length ? `
@@ -1881,6 +1928,13 @@
         </div>
 
         ${state.describeLoading ? `<div class="slide-caption">Cargando detalles y requisitos de la oferta...</div>` : ''}
+        ${(det.live_status && det.live_status.verdict === 'closed') ? `
+          <div class="glass-card" style="border-color:var(--err); display:flex; align-items:center; justify-content:space-between; gap:10px; padding:12px 14px;">
+            <div style="font-size:13.5px; color:var(--err); font-weight:700;">
+              Esta vacante parece cerrada (${esc(det.live_status.reason || 'enlace inactivo')}).
+            </div>
+            <button id="btnDiscardClosedOffer" type="button" class="btn-soft" style="min-height:36px; font-size:12.5px; color:var(--err); border-color:var(--err); flex-shrink:0;">Descartar</button>
+          </div>` : ''}
 
         <div class="glass-card" style="display:flex; flex-direction:column; gap:10px;">
           <div style="font-size:13px; font-weight:800; color:var(--text-muted);">QUÉ OFRECE EL PUESTO</div>
@@ -2044,7 +2098,14 @@
           </a>` : ''}
         <div class="glass-card" style="display:flex; flex-direction:column; gap:8px;">
           <div style="font-weight:800;">Mensaje corto (Prueba de trabajo)</div>
-          <div class="slide-caption">Si te piden nota o escribes por LinkedIn, copia este párrafo directo sin carta formal:</div>
+          <div class="slide-caption">Elige tono y copia este párrafo directo sin carta formal:</div>
+          <div class="chip-row">
+            ${[
+              { id: 'professional', label: 'Profesional' },
+              { id: 'friendly', label: 'Cercano' },
+              { id: 'concise', label: 'Conciso' },
+            ].map(t => `<button type="button" class="chip ${state.pitchTone === t.id ? 'chip--active' : ''}" data-pitch-tone="${t.id}">${t.label}</button>`).join('')}
+          </div>
           ${state.pitchText ? `<div style="font-size:14px; line-height:1.45; padding:10px; border-radius:12px; background:var(--glass-surface-strong); border:1px solid var(--glass-outline);">${esc(state.pitchText)}</div>` : ''}
           <button id="btnGenCopyPitch" class="btn-soft" style="min-height:44px; font-size:14px;" ${state.pitchLoading ? 'disabled' : ''}>
             ${I.svg('mail', '', 17)} ${state.pitchText ? 'Copiar mensaje otra vez' : 'Generar y copiar mensaje corto'}
@@ -2108,8 +2169,23 @@
           <button id="btnDownloadInterviewIcs" type="button" class="btn-soft" style="min-height:40px; font-size:13.5px;">
             ${I.svg('briefcase', '', 16)} Añadir recordatorio al calendario (.ics)
           </button>
+          <button id="btnLoadNegotiation" type="button" class="btn-soft" style="min-height:40px; font-size:13.5px;" ${state.negotiationLoading ? 'disabled' : ''}>
+            ${I.svg('sliders', '', 16)} ${state.negotiationLoading ? 'Calculando banda...' : 'Playbook de negociación salarial y pitch 30s'}
+          </button>
           ${state.recordingVoice ? `<div class="slide-caption" style="color:var(--accent); font-weight:700;">Escuchando tu voz...</div>` : ''}
         </div>
+
+        ${state.negotiationData ? `
+          <div class="glass-card" style="display:flex; flex-direction:column; gap:8px;">
+            <div style="font-size:13px; font-weight:800; color:var(--accent);">NEGOCIACIÓN · ${esc(state.negotiationData.company || '')}</div>
+            <div class="chip-row">
+              <span class="chip chip--ok">Objetivo: ${esc(state.negotiationData.target_anchor || '')}</span>
+              <span class="chip">Mercado: ${esc(state.negotiationData.market_band || '')}</span>
+              <span class="chip">Mínimo: ${esc(state.negotiationData.walk_away || '')}</span>
+            </div>
+            <div style="font-size:13.5px; line-height:1.45; color:var(--text-sub);">${esc(state.negotiationData.counter_script || '')}</div>
+            ${state.negotiationData.elevator_pitch_30s ? `<div style="font-size:13px; padding:8px 10px; border-radius:10px; background:var(--glass-surface);"><strong>Pitch 30s:</strong> ${esc(state.negotiationData.elevator_pitch_30s)}</div>` : ''}
+          </div>` : ''}
 
         ${ev ? `
           <div class="glass-card" style="border-color: var(--ok);">
@@ -2201,11 +2277,24 @@
         <button id="btnCheckFavLinks" class="btn-soft" style="flex:1; min-height:40px; font-size:13.5px;" ${state.checkingFavLinks ? 'disabled' : ''}>
           ${I.svg('refresh', '', 15)} ${state.checkingFavLinks ? 'Comprobando...' : 'Comprobar enlaces'}
         </button>
+        ${state.sheetOffers.length >= 2 ? `
+          <button id="btnCompareFavs" class="btn-soft" style="min-height:40px; font-size:13.5px;">
+            ${I.svg('sliders', '', 15)} Comparar
+          </button>` : ''}
         ${hasClosedFav ? `
           <button id="btnPruneFavLinks" class="btn-soft" style="min-height:40px; font-size:13.5px; color:var(--err); border-color:var(--err);">
             ${I.svg('x', '', 15)} Limpiar caducadas
           </button>` : ''}
-      </div>` : '';
+      </div>
+      ${(state.compareResult && Array.isArray(state.compareResult.comparison)) ? `
+        <div class="glass-card" style="padding:12px; margin-bottom:10px; display:flex; flex-direction:column; gap:6px;">
+          <div style="font-size:12.5px; font-weight:800; color:var(--accent);">COMPARATIVA OBJETIVA (TOP ${state.compareResult.comparison.length})</div>
+          ${state.compareResult.comparison.map((c, ci) => `
+            <div style="font-size:12.5px; display:flex; justify-content:space-between; gap:8px; border-bottom:1px solid var(--glass-outline); padding-bottom:4px;">
+              <span style="min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${ci === 0 ? '★ ' : ''}${esc(c.company)} — ${esc(c.title)} (${esc(c.modality)})</span>
+              <strong style="flex-shrink:0; color:var(--ok);">${c.comparison_score} pts</strong>
+            </div>`).join('')}
+        </div>` : ''}` : '';
 
     body.innerHTML = favActionsHtml + state.sheetOffers.map((o, idx) => {
       const mPct = Math.round(Number(o.unified_match_pct || o.rank_score || 75));
@@ -2244,6 +2333,8 @@
 
     const bCheckFav = document.getElementById('btnCheckFavLinks');
     if (bCheckFav) bCheckFav.onclick = checkFavoriteLinksNow;
+    const bCompareFav = document.getElementById('btnCompareFavs');
+    if (bCompareFav) bCompareFav.onclick = compareFavoritesNow;
     const bPruneFav = document.getElementById('btnPruneFavLinks');
     if (bPruneFav) bPruneFav.onclick = pruneClosedFavoritesNow;
     body.querySelectorAll('[data-sheet-idx]').forEach(btn => {
@@ -2297,6 +2388,10 @@
           <span style="display:flex; align-items:center; gap:8px;">${I.svg('sparkles', '', 18)} Qué hacer hoy</span>
           <span class="pill-badge pill-badge--accent">${actionItems.length}</span>
         </div>
+        ${(state.marketTrends && state.marketTrends.ok) ? `
+          <div class="slide-caption" style="font-size:12px;">
+            Tendencia: <strong>${state.marketTrends.remote_pct}%</strong> remoto · Top: ${esc((state.marketTrends.top_skills || []).slice(0, 4).map(x => x.skill).join(', '))}
+          </div>` : ''}
         <div style="display:grid; grid-template-columns:repeat(4,1fr); gap:6px; text-align:center;">
           <div style="padding:6px 4px; border-radius:10px; background:var(--glass-surface);">
             <div style="font-size:15px; font-weight:800;">${funnel.favorites ?? state.favorites.length}</div>
@@ -2668,6 +2763,8 @@
     });
     const bResetDis = document.getElementById('btnResetDismissed');
     if (bResetDis) bResetDis.onclick = resetDismissedOffers;
+    const bRestoreChip = document.getElementById('btnRestoreDismissedChip');
+    if (bRestoreChip) bRestoreChip.onclick = resetDismissedOffers;
     const bShowMore = document.getElementById('btnShowMoreList');
     if (bShowMore) bShowMore.onclick = () => { state.listVisibleCount += 25; render(); };
     const bMapFoot = document.getElementById('btnSwitchToMapFooter');
@@ -2799,6 +2896,13 @@
     }
     const bFav4 = document.getElementById('btnToggleFavSlide4');
     if (bFav4 && state.selectedOffer) bFav4.onclick = () => toggleFavoriteOffer(state.selectedOffer);
+    const bDiscardClosed = document.getElementById('btnDiscardClosedOffer');
+    if (bDiscardClosed && state.selectedOffer) {
+      bDiscardClosed.onclick = () => {
+        dismissOffer(state.selectedOffer);
+        goSlide(3);
+      };
+    }
     const bFullDesc = document.getElementById('btnToggleFullDesc');
     if (bFullDesc) {
       bFullDesc.onclick = () => {
@@ -2845,6 +2949,9 @@
     if (bUndo) bUndo.onclick = undoTailoredCv;
 
     // Slide 6
+    document.querySelectorAll('[data-pitch-tone]').forEach(btn => {
+      btn.onclick = () => loadProofOfWorkPitch(false, btn.getAttribute('data-pitch-tone'));
+    });
     const bPitch = document.getElementById('btnGenCopyPitch');
     if (bPitch) bPitch.onclick = () => loadProofOfWorkPitch(true);
     const bApplied = document.getElementById('btnConfirmApplied');
@@ -2875,6 +2982,8 @@
     if (bMic) bMic.onclick = dictateVoice;
     const bIcs = document.getElementById('btnDownloadInterviewIcs');
     if (bIcs) bIcs.onclick = downloadInterviewIcs;
+    const bNeg = document.getElementById('btnLoadNegotiation');
+    if (bNeg) bNeg.onclick = loadNegotiationPlaybook;
     const bHome = document.getElementById('btnBackToHome');
     if (bHome) bHome.onclick = () => goSlide(2);
 

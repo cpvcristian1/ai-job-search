@@ -200,7 +200,7 @@ def sync_all_portals(
     opener: Any = None,
     runner: Any = None,
     portals: list[dict[str, Any]] | None = None,
-    prune_stale_days: int = 30,
+    prune_stale_days: int = 14,
 ) -> dict[str, Any]:
     """Fetch every configured source (full feeds + multi-query CLIs) and persist to seen_jobs.json."""
     t0 = time.monotonic()

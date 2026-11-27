@@ -433,6 +433,49 @@
       "note": "Tablas Markdown/HTML curadas en GitHub (patrón apply-potato)."
     },
     {
+      "id": "hacker-job-hn",
+      "name": "HackerJob HN Dataset (Estructurado)",
+      "type": "api",
+      "adapter": "hacker_job_dataset",
+      "url": "https://raw.githubusercontent.com/hacker-job/hacker-job/main/data/jobs/index.json",
+      "default_limit": 80,
+      "fields": {
+        "title": "title",
+        "company": "company",
+        "url": "url",
+        "location": "location",
+        "posted_date": "posted_date",
+        "skills": "skills",
+        "description": "description"
+      },
+      "remote": "field",
+      "remote_field": "remote",
+      "enabled": true,
+      "note": "Dataset JSON estructurado diario de Who Is Hiring con salario y stack (hacker-job)."
+    },
+    {
+      "id": "tecnoempleo-remoto",
+      "name": "Tecnoempleo Remoto (Canal Telegram)",
+      "type": "api",
+      "adapter": "telegram_channel",
+      "url": "https://t.me/s/tecnoempleo_remoto",
+      "default_limit": 60,
+      "max_pages": 3,
+      "default_location": "España (Remoto)",
+      "default_company": "Tecnoempleo",
+      "fields": {
+        "title": "title",
+        "company": "company",
+        "url": "url",
+        "location": "location",
+        "posted_date": "posted_date",
+        "description": "description"
+      },
+      "remote": "always",
+      "enabled": true,
+      "note": "Ofertas remotas de Tecnoempleo (incluye Michael Page, UST, etc.) vía preview público de Telegram."
+    },
+    {
       "id": "jobspy-spain",
       "name": "JobSpy (Indeed España / LinkedIn)",
       "type": "api",

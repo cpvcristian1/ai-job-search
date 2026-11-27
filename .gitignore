@@ -37,6 +37,7 @@ salary_data.json
 **/job_scraper/favorites.json
 **/job_scraper/trends_daily.jsonl
 **/job_scraper/feedback.jsonl
+**/job_scraper/feedback_signals.json
 **/job_scraper/.ocache.*.tmp
 *_BehavioralReport.pdf
 linkedin_Profile.pdf

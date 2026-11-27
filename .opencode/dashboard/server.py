@@ -868,6 +868,134 @@ def build_pipeline_summary(base_dir):
     }
 
 
+def compare_offers_payload(offers_in=None, keys_in=None):
+    """Compare 2..4 offers side-by-side on weighted match, salary, remote, ATS, and freshness."""
+    items = []
+    if isinstance(offers_in, list) and offers_in:
+        items = [o for o in offers_in if isinstance(o, dict)][:4]
+    elif isinstance(keys_in, list) and keys_in:
+        want = [str(k).strip() for k in keys_in if str(k).strip()][:4]
+        catalog = read_offers() or []
+        by_k = {_favorite_key(o): o for o in catalog}
+        for fav in read_favorites(ROOT):
+            fk = _favorite_key(fav)
+            if fk and fk not in by_k:
+                by_k[fk] = fav
+        items = [by_k[k] for k in want if k in by_k]
+
+    if len(items) < 2:
+        raise ValueError("Se necesitan al menos 2 ofertas para comparar")
+
+    scored = []
+    for o in items:
+        match_val = float(o.get("unified_match_pct") or o.get("rank_score") or o.get("keyword_coverage_pct") or 60.0)
+        sal_str = _format_salary(o.get("salary"))
+        sal_pts = 100.0 if sal_str else 35.0
+        rem_pts = 100.0 if o.get("remote") else (70.0 if str(o.get("workplace") or "").lower() == "hybrid" else 40.0)
+        ats_pts = 100.0 if o.get("is_direct_ats") else 50.0
+        fresh_pts = 100.0 if o.get("is_new_3d") else 60.0
+        total_score = round(0.40 * match_val + 0.20 * sal_pts + 0.15 * rem_pts + 0.15 * ats_pts + 0.10 * fresh_pts, 1)
+        scored.append({
+            "key": _favorite_key(o),
+            "title": str(o.get("title") or "Oferta"),
+            "company": str(o.get("company") or "Empresa"),
+            "match_pct": round(match_val, 1),
+            "salary": sal_str or "No indicado",
+            "modality": "Remoto" if o.get("remote") else str(o.get("workplace") or "Presencial / Híbrido"),
+            "direct_ats": bool(o.get("is_direct_ats")),
+            "is_new_3d": bool(o.get("is_new_3d")),
+            "comparison_score": total_score,
+        })
+    scored.sort(key=lambda x: (-x["comparison_score"], -x["match_pct"]))
+    return {"ok": True, "winner_key": scored[0]["key"], "comparison": scored}
+
+
+def build_negotiation_playbook(body):
+    """Build a salary anchor, counter-offer script, and 30s elevator pitch from offer & market data."""
+    offer = body.get("offer") if isinstance(body.get("offer"), dict) else {}
+    company = str(body.get("company") or offer.get("company") or "la empresa").strip()
+    role = str(body.get("role") or body.get("title") or offer.get("title") or "este puesto").strip()
+    sen = str(body.get("seniority") or offer.get("seniority") or "senior").strip()
+    is_es = bool(body.get("spain") if "spain" in body else _is_spain_offer(offer))
+
+    intel = spain_salary_sync.lookup_company_intel(company) if company else {}
+    intel_sal = _format_salary((intel or {}).get("salary_range") or (intel or {}).get("salary"))
+    offer_sal = _format_salary(offer.get("salary"))
+    est = spain_salary_sync.estimate_role_salary(role, seniority=sen, country="España" if is_es else "Europa")
+    est_min = int((est or {}).get("min") or 42000)
+    est_max = int((est or {}).get("max") or 62000)
+    curr = str((est or {}).get("currency") or "EUR")
+    target_anchor = int(round(est_max * 1.08 / 1000.0) * 1000)
+    walk_away = int(round((est_min + (est_max - est_min) * 0.25) / 1000.0) * 1000)
+    band_label = offer_sal or intel_sal or f"{est_min:,}-{est_max:,} {curr}".replace(",", ".")
+
+    master = resume_schema.load_or_build_master_resume(Path(ROOT), persist=False)
+    pitch_res = outreach_composer.build_proof_of_work_pitch(
+        {"company": company, "title": role, "skills": offer.get("skills") or []},
+        resume=master,
+        language="es",
+        tone="concise",
+        use_ai=False,
+        root=Path(ROOT),
+    )
+
+    return {
+        "ok": True,
+        "company": company,
+        "role": role,
+        "market_band": band_label,
+        "target_anchor": f"{target_anchor:,} {curr}".replace(",", "."),
+        "walk_away": f"{walk_away:,} {curr}".replace(",", "."),
+        "counter_script": (
+            f"Agradezco mucho la oferta para {role} en {company}. Revisando el alcance técnico del puesto y la "
+            f"banda de mercado actual ({band_label}), mi objetivo salarial para dar el paso está en torno a "
+            f"{target_anchor:,} {curr} brutos anuales. ¿Tenéis margen para acercarnos a esa cifra o compensarlo con variable/flexibilidad?".replace(",", ".")
+        ),
+        "benefits_checklist": [
+            "Teletrabajo por escrito o flexibilidad híbrida real",
+            "Revisión salarial garantizada a los 6/12 meses + formación",
+            "Guardias/disponibilidad compensadas explícitamente si aplican",
+        ],
+        "elevator_pitch_30s": pitch_res.get("pitch") or "",
+    }
+
+
+def build_market_trends(base_dir):
+    """Aggregate live catalog skill demand, remote share, and recent daily trend snapshots."""
+    offers = read_offers() or []
+    total = len(offers)
+    rem_n = sum(1 for o in offers if o.get("remote") or o.get("workplace") == "remote")
+    new_n = sum(1 for o in offers if o.get("is_new_3d"))
+    skill_counts = {}
+    for o in offers:
+        for sk in (o.get("skills") or [])[:10]:
+            s = str(sk).strip()
+            if s and len(s) <= 28:
+                skill_counts[s] = skill_counts.get(s, 0) + 1
+    top_skills = [
+        {"skill": k, "count": v}
+        for k, v in sorted(skill_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:10]
+    ]
+    history = []
+    trends_path = Path(base_dir) / "job_scraper" / "trends_daily.jsonl"
+    if trends_path.is_file():
+        try:
+            for line in trends_path.read_text(encoding="utf-8").splitlines()[-10:]:
+                s = line.strip()
+                if s:
+                    history.append(json.loads(s))
+        except Exception:
+            pass
+    return {
+        "ok": True,
+        "total_offers": total,
+        "remote_pct": round(100.0 * rem_n / max(1, total), 1),
+        "new_3d_count": new_n,
+        "top_skills": top_skills,
+        "daily_snapshots": history,
+    }
+
+
 def telegram_status(base_dir):
     return {"configured": telegram_notify.load_config(base_dir) is not None}
 
@@ -1721,8 +1849,10 @@ class Handler(BaseHTTPRequestHandler):
                             " ".join(o.get("skills") or []),
                             " ".join(o.get("matched_skills") or []),
                         ]).lower()
-                        if q and q not in hay:
-                            continue
+                        if q:
+                            or_terms = [part.strip() for part in q.split("|") if part.strip()] if "|" in q else [q]
+                            if not any(term in hay for term in or_terms):
+                                continue
                         if exclude_terms and any(term in hay for term in exclude_terms):
                             continue
                     out_f.append(o)
@@ -1872,6 +2002,22 @@ class Handler(BaseHTTPRequestHandler):
             clean_desc = _clean_description_text(target.get("description") or "")
             if not clean_desc and target.get("url"):
                 clean_desc = _fetch_remote_job_description(target.get("url"))
+            live_status = {"verdict": "unchecked", "reason": ""}
+            target_url = str(target.get("url") or "").strip()
+            want_live = (qs.get("check_live", ["1"])[0] or "1").strip() != "0"
+            if want_live and target_url.startswith(("http://", "https://")):
+                u_host = urlparse(target_url).hostname or ""
+                is_synthetic = u_host in ("example.org", "example.com", "localhost", "127.0.0.1") and getattr(check_posting_live.check, "__module__", "") == "check_posting_live"
+                if not is_synthetic:
+                    try:
+                        chk = check_posting_live.check(target_url, expected_title=target.get("title"))
+                        if isinstance(chk, dict):
+                            live_status = {
+                                "verdict": str(chk.get("verdict") or "unreachable"),
+                                "reason": str(chk.get("reason") or "")[:120],
+                            }
+                    except Exception:
+                        pass
             offer_sal = _format_salary(target.get("salary"))
             intel_sal = _format_salary(intel.get("salary_range") or intel.get("salary"))
             est_sal = ""
@@ -1927,6 +2073,7 @@ class Handler(BaseHTTPRequestHandler):
                 "posted": str(target.get("date") or target.get("first_seen") or ""),
                 "url": str(target.get("url") or ""),
                 "is_favorite": bool(target_key and target_key in fav_keys),
+                "live_status": live_status,
             }
             self._json({
                 "ok": True,
@@ -1985,6 +2132,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"ok": True, "favorites": favs, "keys": [_favorite_key(x) for x in favs]})
         elif path == "/api/pipeline/summary":
             self._json(build_pipeline_summary(ROOT))
+        elif path == "/api/market/trends":
+            self._json(build_market_trends(ROOT))
         elif path == "/api/telegram/status":
             self._json(telegram_status(ROOT))
         elif path == "/api/report":
@@ -2607,14 +2756,25 @@ class Handler(BaseHTTPRequestHandler):
                 "skills": body.get("skills") or [],
             }
             lang = str(body.get("language") or "es").strip()
+            tone = str(body.get("tone") or "professional").strip().lower()
             use_ai = bool(body.get("use_ai", False))
             res = outreach_composer.build_proof_of_work_pitch(
                 offer_obj,
                 language=lang,
+                tone=tone,
                 use_ai=use_ai,
                 root=Path(ROOT),
             )
             self._json(res)
+        elif path == "/api/offers/compare":
+            body = self._body()
+            try:
+                self._json(compare_offers_payload(body.get("offers"), body.get("keys")))
+            except ValueError as exc:
+                self._json({"ok": False, "error": str(exc)}, 400)
+        elif path == "/api/interview/negotiation":
+            body = self._body()
+            self._json(build_negotiation_playbook(body))
         elif path == "/api/cv/refine-bullet":
             body = self._body()
             bullet_txt = str(body.get("bullet") or "").strip()
