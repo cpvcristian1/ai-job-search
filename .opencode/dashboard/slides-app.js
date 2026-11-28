@@ -110,12 +110,33 @@
     negotiationData: null,
     negotiationLoading: false,
 
-    // Slide 8 (Mercado Oculto)
+    // Slide 8 (Mercado Oculto, YC & CRM)
+    hmTab: 'yc', // 'yc' | 'spain' | 'crm'
     hmRole: 'Software / AI Engineer',
     hmCity: 'Madrid',
     hmPreviewLoading: false,
     hmCompanies: [],
     hmCampaign: null,
+    ycQuery: '',
+    ycBatch: '',
+    ycIndustry: '',
+    ycEuRemote: true,
+    ycHiringOnly: true,
+    ycHasEmailOnly: false,
+    ycLoading: false,
+    ycLoadingMore: false,
+    ycSyncing: false,
+    ycCompanies: [],
+    ycOffset: 0,
+    ycTotalFiltered: 0,
+    ycStats: null,
+    ycFacets: { batches: [], industries: [] },
+    ycDiscoveringDomain: '',
+    crmCampaigns: [],
+    crmSelectedSlug: '',
+    crmActiveCampaign: null,
+    crmStatusFilter: 'all',
+    crmLoading: false,
 
     // Ajustes Drawer
     drawerOpen: false,
@@ -300,6 +321,12 @@
       runTailorForSelectedOffer();
     } else if (n === 7 && state.interviewQuestions.length === 0 && !state.interviewLoading) {
       startInterviewSession();
+    } else if (n === 8) {
+      if (state.hmTab === 'yc' && state.ycCompanies.length === 0 && !state.ycLoading) {
+        loadYcCompanies(false);
+      } else if (state.hmTab === 'crm' && !state.crmActiveCampaign && !state.crmLoading) {
+        loadCrmCampaigns();
+      }
     }
   }
 
@@ -1442,6 +1469,229 @@
     }
   }
 
+  async function copyTextClipboard(text, label) {
+    const val = String(text || '').trim();
+    if (!val) return;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(val);
+        showToast((label || 'Copiado') + ': ' + val);
+        return;
+      }
+    } catch (_) {}
+    showToast(val);
+  }
+
+  async function loadYcCompanies(append = false) {
+    if (append && state.ycLoadingMore) return;
+    if (!append) {
+      state.ycCompanies = [];
+      state.ycOffset = 0;
+      state.ycTotalFiltered = 0;
+      state.ycLoading = true;
+    } else {
+      state.ycLoadingMore = true;
+    }
+    render();
+    await bootReadyPromise;
+    const params = new URLSearchParams();
+    if (state.ycQuery.trim()) params.set('q', state.ycQuery.trim());
+    if (state.ycBatch) params.set('batch', state.ycBatch);
+    if (state.ycIndustry) params.set('industry', state.ycIndustry);
+    if (state.ycEuRemote) params.set('eu_remote', '1');
+    if (state.ycHiringOnly) params.set('hiring', '1');
+    if (state.ycHasEmailOnly) params.set('has_email', '1');
+    params.set('limit', '25');
+    params.set('offset', String(state.ycOffset));
+    try {
+      const data = await api('/api/yc/companies?' + params.toString(), {}, 25000);
+      const batch = Array.isArray(data && data.companies) ? data.companies : [];
+      state.ycTotalFiltered = Number((data && data.total_filtered) || 0);
+      state.ycStats = (data && data.stats) || state.ycStats;
+      state.ycFacets = (data && data.facets) || state.ycFacets;
+      state.ycOffset += batch.length;
+      if (append) {
+        const seen = new Set(state.ycCompanies.map(c => c.id || c.domain || c.name));
+        const merged = state.ycCompanies.slice();
+        for (const it of batch) {
+          const k = it.id || it.domain || it.name;
+          if (k && seen.has(k)) continue;
+          if (k) seen.add(k);
+          merged.push(it);
+        }
+        state.ycCompanies = merged;
+      } else {
+        state.ycCompanies = batch;
+      }
+    } catch (e) {
+      showToast('Error cargando startups YC: ' + e.message);
+    } finally {
+      state.ycLoading = false;
+      state.ycLoadingMore = false;
+      render();
+    }
+  }
+
+  async function syncYcDirectoryNow() {
+    if (state.ycSyncing) return;
+    state.ycSyncing = true;
+    render();
+    try {
+      const res = await api('/api/yc/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ force: true }),
+      }, 30000);
+      if (res && res.ok) {
+        showToast(`Directorio YC actualizado: ${res.total || 0} startups`);
+        await loadYcCompanies(false);
+      }
+    } catch (e) {
+      showToast('Error actualizando YC: ' + e.message);
+    } finally {
+      state.ycSyncing = false;
+      render();
+    }
+  }
+
+  async function discoverYcContact(comp) {
+    if (!comp || !(comp.domain || comp.website)) return;
+    state.ycDiscoveringDomain = comp.domain || comp.website;
+    render();
+    try {
+      const res = await api('/api/contacts/discover', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          domain: comp.domain || '',
+          website: comp.website || '',
+          company: comp.name || '',
+        }),
+      }, 25000);
+      if (res && res.contact) {
+        comp.contact_intel = res.contact;
+        const ems = res.contact.emails || [];
+        if (ems.length) {
+          showToast(`${comp.name}: encontrado ${ems[0].address}${res.contact.mx_verified ? ' (MX ok)' : ''}`);
+        } else if (res.contact.ats_provider) {
+          showToast(`${comp.name}: detectado ATS ${res.contact.ats_provider}`);
+        } else {
+          showToast(`${comp.name}: dominio verificado (sin buzón público directo)`);
+        }
+      }
+    } catch (e) {
+      showToast('No se pudo verificar: ' + e.message);
+    } finally {
+      state.ycDiscoveringDomain = '';
+      render();
+    }
+  }
+
+  async function addYcAtsPortal(comp) {
+    const intel = (comp && comp.contact_intel) || {};
+    if (!intel.ats_provider || !intel.ats_token) return;
+    try {
+      const res = await api('/api/yc/add-ats', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          company: comp.name,
+          ats_provider: intel.ats_provider,
+          ats_token: intel.ats_token,
+          note: `YC ${comp.batch || ''} · ${comp.all_locations || ''}`.trim(),
+        }),
+      });
+      if (res && res.ok) {
+        showToast(res.added
+          ? `${comp.name} añadido a portales ATS (${intel.ats_provider})`
+          : `${comp.name} ya estaba en tus portales ATS`);
+      }
+    } catch (e) {
+      showToast('Error añadiendo ATS: ' + e.message);
+    }
+  }
+
+  async function addYcToOutreachCrm(comp, explicitEmail) {
+    if (!comp) return;
+    const intel = comp.contact_intel || {};
+    const firstEm = (intel.emails && intel.emails[0]) || null;
+    const chosenEmail = explicitEmail || (firstEm && firstEm.address) || '';
+    const chosenObj = (intel.emails || []).find(e => e.address === chosenEmail) || firstEm;
+    try {
+      const res = await api('/api/campaigns/add-company', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          slug: state.crmSelectedSlug || 'yc_outreach',
+          company_id: comp.id,
+          company: comp.name,
+          domain: comp.domain || '',
+          batch: comp.batch || '',
+          city: comp.all_locations || (comp.is_remote ? 'Remoto' : ''),
+          sector: comp.industry || 'Tech',
+          one_liner: comp.one_liner || '',
+          web: comp.website || '',
+          to_email: chosenEmail,
+          contact_role: (chosenObj && chosenObj.role_type) || '',
+          source_url: (chosenObj && chosenObj.source_url) || '',
+          mx_verified: Boolean(intel.mx_verified),
+          careers_url: intel.careers_url || comp.website || '',
+          x_handle: intel.x_handle || '',
+          role_title: state.hmRole || 'Software / AI Engineer',
+          language: 'es',
+        }),
+      });
+      if (res && res.campaign) {
+        state.crmSelectedSlug = res.campaign.slug;
+        state.crmActiveCampaign = res.campaign;
+        showToast(`${comp.name} guardado en Mi tablero CRM`);
+      }
+    } catch (e) {
+      showToast('Error añadiendo al CRM: ' + e.message);
+    }
+  }
+
+  async function loadCrmCampaigns(preferredSlug) {
+    state.crmLoading = true;
+    render();
+    try {
+      const res = await api('/api/campaigns');
+      const list = Array.isArray(res && res.campaigns) ? res.campaigns : [];
+      state.crmCampaigns = list;
+      const slug = preferredSlug || state.crmSelectedSlug || (list[0] && list[0].slug) || '';
+      state.crmSelectedSlug = slug;
+      if (slug) {
+        const det = await api('/api/campaigns/' + encodeURIComponent(slug));
+        state.crmActiveCampaign = (det && det.campaign) || null;
+      } else {
+        state.crmActiveCampaign = null;
+      }
+    } catch (e) {
+      showToast('Error cargando tablero CRM: ' + e.message);
+    } finally {
+      state.crmLoading = false;
+      render();
+    }
+  }
+
+  async function updateCrmItemStatus(slug, companyId, status) {
+    if (!slug || !companyId || !status) return;
+    try {
+      const res = await api('/api/campaigns/' + encodeURIComponent(slug) + '/item-status', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ company_id: companyId, status: status }),
+      });
+      if (res && res.campaign) {
+        state.crmActiveCampaign = res.campaign;
+        showToast('Estado actualizado a ' + status);
+        render();
+      }
+    } catch (e) {
+      showToast('Error actualizando estado: ' + e.message);
+    }
+  }
+
   // --- Ajustes Drawer ---
   async function openSettingsDrawer() {
     state.drawerOpen = true;
@@ -2259,16 +2509,150 @@
     };
   }
 
-  // --- SLIDE 8: MERCADO OCULTO ---
+  // --- SLIDE 8: MERCADO OCULTO, STARTUPS YC & CRM ---
   function buildSlide8HiddenMarket() {
     const camps = state.hmCompanies || [];
     const created = state.hmCampaign;
+    const tabsHtml = `
+      <div class="chip-row" style="gap:8px;">
+        <button type="button" class="chip ${state.hmTab === 'yc' ? 'chip--active' : ''}" data-hm-tab="yc">${I.svg('sparkles', '', 15)} Startups YC</button>
+        <button type="button" class="chip ${state.hmTab === 'spain' ? 'chip--active' : ''}" data-hm-tab="spain">${I.svg('mapPin', '', 15)} España cercano</button>
+        <button type="button" class="chip ${state.hmTab === 'crm' ? 'chip--active' : ''}" data-hm-tab="crm">${I.svg('layers', '', 15)} Mi tablero CRM</button>
+      </div>`;
 
-    return {
-      bodyHtml: `
+    let tabBody = '';
+    if (state.hmTab === 'yc') {
+      const st = state.ycStats || {};
+      const batches = (state.ycFacets && state.ycFacets.batches) || [];
+      const inds = (state.ycFacets && state.ycFacets.industries) || [];
+      const ycRem = Math.max(0, state.ycTotalFiltered - state.ycOffset);
+      tabBody = `
+        <div class="glass-card" style="display:flex; flex-direction:column; gap:10px;">
+          <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
+            <div>
+              <h1 class="slide-h1" style="margin:0;">Startups YC contratando</h1>
+              <p class="slide-caption" style="margin:4px 0 0;">Buzones públicos verificados por DNS MX, detección directa de ATS y paso al CRM.</p>
+            </div>
+            <button id="btnYcSyncNow" type="button" class="btn-soft" style="flex-shrink:0; min-height:38px; padding:6px 10px; font-size:12.5px;" ${state.ycSyncing ? 'disabled' : ''}>
+              ${I.svg('refresh', '', 14)} ${state.ycSyncing ? 'Sincronizando...' : 'Actualizar'}
+            </button>
+          </div>
+          ${st.companies ? `
+            <div class="chip-row">
+              <span class="pill-badge pill-badge--ok">${Number(st.hiring_now || 0).toLocaleString('es-ES')} contratando</span>
+              <span class="pill-badge pill-badge--accent">${Number(st.eu_remote || 0).toLocaleString('es-ES')} Europa / Remoto</span>
+              <span class="chip">${Number(st.verified_inboxes || 0)} verificadas</span>
+            </div>` : ''}
+          <div style="position:relative;">
+            <input id="ycSearchInput" type="search" class="field-input" style="padding-left:38px;"
+              placeholder="Buscar startup, dominio o stack..." value="${esc(state.ycQuery)}" />
+            <span style="position:absolute; left:12px; top:50%; transform:translateY(-50%); color:var(--text-muted); pointer-events:none;">
+              ${I.svg('search', '', 17)}
+            </span>
+          </div>
+          <div class="chip-row">
+            <button id="btnYcChipEu" type="button" class="chip ${state.ycEuRemote ? 'chip--active' : ''}">Europa / Remoto</button>
+            <button id="btnYcChipHiring" type="button" class="chip ${state.ycHiringOnly ? 'chip--active' : ''}">Contratando</button>
+            <button id="btnYcChipEmail" type="button" class="chip ${state.ycHasEmailOnly ? 'chip--active' : ''}">Con buzón verificado</button>
+          </div>
+          <div style="display:flex; gap:8px;">
+            <select id="ycBatchSelect" class="field-input" style="flex:1; min-height:40px; font-size:13.5px;">
+              <option value="">Todos los Batch</option>
+              ${batches.map(b => `<option value="${esc(b)}" ${state.ycBatch === b ? 'selected' : ''}>${esc(b)}</option>`).join('')}
+            </select>
+            <select id="ycIndustrySelect" class="field-input" style="flex:1; min-height:40px; font-size:13.5px;">
+              <option value="">Todas las industrias</option>
+              ${inds.map(ind => `<option value="${esc(ind)}" ${state.ycIndustry === ind ? 'selected' : ''}>${esc(ind)}</option>`).join('')}
+            </select>
+          </div>
+        </div>
+
+        ${state.ycLoading ? `
+          <div class="glass-card" style="text-align:center; padding:26px;">
+            ${I.thinkingOrb('searching', 68)}
+            <p class="slide-lead" style="margin-top:10px;">Cargando startups YC...</p>
+          </div>` : ''}
+
+        ${!state.ycLoading && !state.ycCompanies.length ? `
+          <div class="glass-card" style="text-align:center; padding:22px;">
+            <div style="font-weight:800;">Sin resultados con esos filtros</div>
+            <p class="slide-caption" style="margin-top:6px;">Prueba a desactivar el filtro de buzón o Europa/Remoto.</p>
+          </div>` : ''}
+
+        ${!state.ycLoading ? state.ycCompanies.map((c, idx) => {
+          const intel = c.contact_intel || null;
+          const discovering = state.ycDiscoveringDomain && (state.ycDiscoveringDomain === c.domain || state.ycDiscoveringDomain === c.website);
+          const emails = (intel && Array.isArray(intel.emails)) ? intel.emails : [];
+          return `
+            <div class="glass-card" style="display:flex; flex-direction:column; gap:8px;">
+              <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
+                <div style="min-width:0; flex:1;">
+                  <div style="font-size:17px; font-weight:800; line-height:1.25;">${esc(c.name)}</div>
+                  <div class="slide-caption" style="font-size:12.5px; margin-top:2px;">
+                    ${esc(c.domain || '')}${c.all_locations ? ` · ${esc(c.all_locations)}` : ''}${c.team_size ? ` · ${c.team_size} pers.` : ''}
+                  </div>
+                </div>
+                <div style="display:flex; gap:4px; flex-wrap:wrap; justify-content:flex-end;">
+                  ${c.batch ? `<span class="pill-badge pill-badge--accent">${esc(c.batch)}</span>` : ''}
+                  ${c.is_hiring ? `<span class="pill-badge pill-badge--ok">Hiring</span>` : ''}
+                </div>
+              </div>
+              ${c.one_liner ? `<p class="slide-caption" style="margin:0; font-size:13.5px; line-height:1.4;">${esc(c.one_liner)}</p>` : ''}
+              <div class="chip-row">
+                ${c.website ? `<a href="${esc(c.website)}" target="_blank" rel="noopener" class="chip" style="text-decoration:none;">Web ${I.svg('externalLink', '', 12)}</a>` : ''}
+                ${c.yc_url ? `<a href="${esc(c.yc_url)}" target="_blank" rel="noopener" class="chip" style="text-decoration:none;">Perfil YC ${I.svg('externalLink', '', 12)}</a>` : ''}
+                ${(intel && intel.careers_url) ? `<a href="${esc(intel.careers_url)}" target="_blank" rel="noopener" class="chip chip--ok" style="text-decoration:none;">Careers ${I.svg('externalLink', '', 12)}</a>` : ''}
+                ${(intel && intel.x_handle) ? `<a href="${esc('https://x.com/' + intel.x_handle.replace(/^@/, ''))}" target="_blank" rel="noopener" class="chip" style="text-decoration:none;">${esc(intel.x_handle)}</a>` : ''}
+              </div>
+              ${intel ? `
+                <div style="padding:10px; border-radius:12px; background:var(--glass-surface); display:flex; flex-direction:column; gap:8px;">
+                  <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;">
+                    <span class="pill-badge ${intel.mx_verified ? 'pill-badge--ok' : 'pill-badge--warn'}">
+                      ${intel.mx_verified ? 'MX verificado' : 'MX sin confirmar'}
+                    </span>
+                    <span class="slide-caption" style="font-size:12px;">
+                      ${intel.ats_provider ? `ATS: ${esc(intel.ats_provider)}` : 'Web oficial auditada'}
+                    </span>
+                  </div>
+                  ${emails.length ? emails.slice(0, 3).map((em, eidx) => `
+                    <div style="display:flex; flex-direction:column; gap:4px; border-top:1px solid var(--glass-outline); padding-top:6px;">
+                      <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;">
+                        <strong style="font-size:13.5px; word-break:break-all;">${esc(em.address)}</strong>
+                        <span class="chip">${esc(em.role_type || 'careers')}</span>
+                      </div>
+                      <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+                        <a href="${esc(em.source_url)}" target="_blank" rel="noopener" class="slide-caption" style="font-size:12px;">Ver fuente</a>
+                        <button type="button" class="btn-soft" style="min-height:32px; padding:4px 8px; font-size:12px;" data-yc-copy="${idx}:${eidx}">Copiar</button>
+                        <button type="button" class="btn-soft" style="min-height:32px; padding:4px 8px; font-size:12px;" data-yc-crm="${idx}:${eidx}">${I.svg('mail', '', 13)} Pasar al CRM</button>
+                      </div>
+                    </div>`).join('') : `
+                    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+                      <span class="slide-caption" style="font-size:12.5px;">Sin buzón corporativo público (usa Careers o X).</span>
+                      <button type="button" class="btn-soft" style="min-height:34px; padding:4px 10px; font-size:12.5px;" data-yc-crm="${idx}:-1">+ Seguir en CRM</button>
+                    </div>`}
+                  ${(intel.ats_provider && intel.ats_token) ? `
+                    <button type="button" class="btn-soft" style="min-height:36px; font-size:12.5px;" data-yc-add-ats="${idx}">
+                      ${I.svg('shieldCheck', '', 14)} Añadir ofertas de ${esc(c.name)} (${esc(intel.ats_provider)}) al radar
+                    </button>` : ''}
+                </div>` : ''}
+              <div style="display:flex; gap:8px;">
+                <button type="button" class="btn-soft" style="flex:1; min-height:38px; font-size:13px;" data-yc-discover="${idx}" ${discovering ? 'disabled' : ''}>
+                  ${I.svg('shieldCheck', '', 15)} ${discovering ? 'Verificando MX y web...' : (intel ? 'Re-verificar contacto' : 'Verificar contacto y MX')}
+                </button>
+                ${!intel ? `<button type="button" class="btn-soft" style="min-height:38px; font-size:13px;" data-yc-crm="${idx}:-1">+ CRM</button>` : ''}
+              </div>
+            </div>`;
+        }).join('') : ''}
+
+        ${(!state.ycLoading && ycRem > 0) ? `
+          <button id="btnYcLoadMore" type="button" class="btn-primary" ${state.ycLoadingMore ? 'disabled' : ''}>
+            ${state.ycLoadingMore ? 'Cargando más...' : `Cargar más startups (${ycRem.toLocaleString('es-ES')} restantes)`}
+          </button>` : ''}`;
+    } else if (state.hmTab === 'spain') {
+      tabBody = `
         <div class="glass-card">
           <h1 class="slide-h1">Escribir a empresas sin oferta</h1>
-          <p class="slide-lead">Te ayudo a preparar correos personalizados en borrador para empresas tecnológicas cercanas.</p>
+          <p class="slide-lead">Te ayudo a preparar correos personalizados en borrador para empresas tecnológicas cercanas en España.</p>
           <div style="display:flex; flex-direction:column; gap:10px; margin-top:14px;">
             <input id="hmRoleInput" type="text" class="field-input" value="${esc(state.hmRole)}" placeholder="Puesto que buscas..." />
             <input id="hmCityInput" type="text" class="field-input" value="${esc(state.hmCity)}" placeholder="Ciudad (ej. Madrid, Barcelona...)" />
@@ -2281,7 +2665,7 @@
         ${camps.length && !created ? `
           <div class="glass-card" style="display:flex; flex-direction:column; gap:10px;">
             <div style="font-weight:800;">${camps.length} empresas encontradas</div>
-            ${camps.slice(0, 5).map(c => `
+            ${camps.slice(0, 6).map(c => `
               <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 0; border-bottom:1px solid var(--glass-outline);">
                 <div>
                   <div style="font-weight:700;">${esc(c.name)}</div>
@@ -2296,8 +2680,8 @@
         ${created ? `
           <div class="glass-card" style="display:flex; flex-direction:column; gap:10px;">
             <span class="pill-badge pill-badge--ok">${I.svg('check', '', 15)} Borradores creados</span>
-            <p class="slide-caption" style="margin:0;">Descarga cada archivo para abrirlo en tu correo y enviarlo cuando quieras:</p>
-            ${(created.items || []).slice(0, 5).map(it => {
+            <p class="slide-caption" style="margin:0;">Descarga cada archivo para abrirlo en tu correo o gestiona la campaña en tu tablero CRM:</p>
+            ${(created.items || []).slice(0, 6).map(it => {
               const emlUrl = buildUrl('/api/campaigns/' + encodeURIComponent(created.slug) + '/eml?company=' + encodeURIComponent(it.company_id || it.company));
               return `
                 <a href="${esc(emlUrl)}" download class="btn-soft" style="justify-content:space-between; text-decoration:none;">
@@ -2305,7 +2689,85 @@
                   ${I.svg('download', '', 18)}
                 </a>`;
             }).join('')}
-          </div>` : ''}`,
+            <button id="btnOpenCreatedInCrm" type="button" class="btn-primary">${I.svg('layers', '', 17)} Abrir en Mi tablero CRM</button>
+          </div>` : ''}`;
+    } else {
+      const campList = state.crmCampaigns || [];
+      const active = state.crmActiveCampaign;
+      const allItems = (active && Array.isArray(active.items)) ? active.items : [];
+      const bySt = (active && active.stats && active.stats.by_status) || {};
+      const shownItems = allItems.filter(it => state.crmStatusFilter === 'all' || it.status === state.crmStatusFilter);
+      const exportUrl = active ? buildUrl('/api/campaigns/' + encodeURIComponent(active.slug) + '/export.csv') : '';
+      const statusLabels = [
+        { id: 'all', label: 'Todos (' + allItems.length + ')' },
+        { id: 'ready', label: 'Listo (' + (bySt.ready || 0) + ')' },
+        { id: 'sent_manual', label: 'Enviado (' + (bySt.sent_manual || 0) + ')' },
+        { id: 'replied', label: 'Respuesta (' + (bySt.replied || 0) + ')' },
+        { id: 'interview', label: 'Entrevista (' + (bySt.interview || 0) + ')' },
+        { id: 'excluded', label: 'Descartado (' + (bySt.excluded || 0) + ')' },
+      ];
+      tabBody = `
+        <div class="glass-card" style="display:flex; flex-direction:column; gap:10px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+            <div>
+              <h1 class="slide-h1" style="margin:0;">Mi tablero CRM</h1>
+              <p class="slide-caption" style="margin:4px 0 0;">Seguimiento 1-a-1 de candidaturas espontáneas y startups verificadas.</p>
+            </div>
+            ${active ? `
+              <a href="${esc(exportUrl)}" download class="btn-soft" style="min-height:38px; padding:6px 12px; font-size:13px; text-decoration:none;">
+                ${I.svg('download', '', 15)} Exportar CSV
+              </a>` : ''}
+          </div>
+          ${campList.length ? `
+            <select id="crmCampaignSelect" class="field-input" style="min-height:42px; font-size:13.5px;">
+              ${campList.map(cm => `<option value="${esc(cm.slug)}" ${active && active.slug === cm.slug ? 'selected' : ''}>${esc(cm.role_title || cm.slug)} · ${esc(cm.city || '')}</option>`).join('')}
+            </select>` : ''}
+          ${active ? `
+            <div class="chip-row">
+              ${statusLabels.map(s => `<button type="button" class="chip ${state.crmStatusFilter === s.id ? 'chip--active' : ''}" data-crm-filter="${s.id}">${esc(s.label)}</button>`).join('')}
+            </div>` : ''}
+        </div>
+
+        ${state.crmLoading ? `
+          <div class="glass-card" style="text-align:center; padding:26px;">
+            ${I.thinkingOrb('composing', 64)}
+            <p class="slide-lead" style="margin-top:10px;">Cargando campañas...</p>
+          </div>` : ''}
+
+        ${!state.crmLoading && !active ? `
+          <div class="glass-card" style="text-align:center; padding:24px;">
+            <div style="font-weight:800;">Aún no tienes campañas activas</div>
+            <p class="slide-caption" style="margin-top:6px;">Añade una startup desde la pestaña Startups YC o crea borradores en España cercano.</p>
+          </div>` : ''}
+
+        ${(!state.crmLoading && active) ? shownItems.map(it => {
+          const emlUrl = buildUrl('/api/campaigns/' + encodeURIComponent(active.slug) + '/eml?company=' + encodeURIComponent(it.company_id || it.company));
+          return `
+            <div class="glass-card" style="display:flex; flex-direction:column; gap:8px;">
+              <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
+                <div style="min-width:0; flex:1;">
+                  <div style="font-weight:800; font-size:16px;">${esc(it.company)}</div>
+                  <div class="slide-caption" style="font-size:12.5px;">
+                    ${esc(it.batch || it.sector || '')}${it.to_email ? ` · ${esc(it.to_email)}` : ''}
+                  </div>
+                </div>
+                ${it.mx_verified ? `<span class="pill-badge pill-badge--ok">MX</span>` : ''}
+              </div>
+              <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                <select class="field-input" style="flex:1; min-width:135px; min-height:38px; font-size:13px;" data-crm-status="${esc(it.company_id)}">
+                  ${['draft', 'ready', 'sent_manual', 'replied', 'interview', 'excluded'].map(stOpt => `
+                    <option value="${stOpt}" ${it.status === stOpt ? 'selected' : ''}>${esc(stOpt)}</option>
+                  `).join('')}
+                </select>
+                ${it.mailto_url ? `<a href="${esc(it.mailto_url)}" class="btn-soft" style="min-height:38px; padding:6px 10px; font-size:12.5px; text-decoration:none;">${I.svg('mail', '', 14)} Abrir correo</a>` : ''}
+                <a href="${esc(emlUrl)}" download class="btn-soft" style="min-height:38px; padding:6px 10px; font-size:12.5px; text-decoration:none;">${I.svg('download', '', 14)} .eml</a>
+              </div>
+            </div>`;
+        }).join('') : ''}`;
+    }
+
+    return {
+      bodyHtml: tabsHtml + tabBody,
       footerHtml: `<button id="btnBackSlide2" class="btn-soft" style="width:100%;">${I.svg('arrowLeft', '', 18)} Volver al inicio</button>`,
     };
   }
@@ -3079,7 +3541,77 @@
     const bHome = document.getElementById('btnBackToHome');
     if (bHome) bHome.onclick = () => goSlide(2);
 
-    // Slide 8 (Mercado oculto)
+    // Slide 8 (Mercado oculto, Startups YC & CRM)
+    document.querySelectorAll('[data-hm-tab]').forEach(btn => {
+      btn.onclick = () => {
+        const nextTab = btn.getAttribute('data-hm-tab') || 'yc';
+        state.hmTab = nextTab;
+        if (nextTab === 'yc' && !state.ycCompanies.length && !state.ycLoading) loadYcCompanies(false);
+        else if (nextTab === 'crm') loadCrmCampaigns();
+        else render();
+      };
+    });
+    const ycSearch = document.getElementById('ycSearchInput');
+    if (ycSearch) {
+      ycSearch.onkeydown = (ev) => {
+        if (ev.key === 'Enter') {
+          ev.preventDefault();
+          state.ycQuery = ycSearch.value.trim();
+          loadYcCompanies(false);
+        }
+      };
+      ycSearch.onchange = () => {
+        if (state.ycQuery !== ycSearch.value.trim()) {
+          state.ycQuery = ycSearch.value.trim();
+          loadYcCompanies(false);
+        }
+      };
+    }
+    const bYcSync = document.getElementById('btnYcSyncNow');
+    if (bYcSync) bYcSync.onclick = syncYcDirectoryNow;
+    const bYcEu = document.getElementById('btnYcChipEu');
+    if (bYcEu) bYcEu.onclick = () => { state.ycEuRemote = !state.ycEuRemote; loadYcCompanies(false); };
+    const bYcHiring = document.getElementById('btnYcChipHiring');
+    if (bYcHiring) bYcHiring.onclick = () => { state.ycHiringOnly = !state.ycHiringOnly; loadYcCompanies(false); };
+    const bYcEmail = document.getElementById('btnYcChipEmail');
+    if (bYcEmail) bYcEmail.onclick = () => { state.ycHasEmailOnly = !state.ycHasEmailOnly; loadYcCompanies(false); };
+    const ycBatSel = document.getElementById('ycBatchSelect');
+    if (ycBatSel) ycBatSel.onchange = () => { state.ycBatch = ycBatSel.value; loadYcCompanies(false); };
+    const ycIndSel = document.getElementById('ycIndustrySelect');
+    if (ycIndSel) ycIndSel.onchange = () => { state.ycIndustry = ycIndSel.value; loadYcCompanies(false); };
+    document.querySelectorAll('[data-yc-discover]').forEach(btn => {
+      btn.onclick = () => {
+        const idx = Number(btn.getAttribute('data-yc-discover'));
+        const comp = state.ycCompanies[idx];
+        if (comp) discoverYcContact(comp);
+      };
+    });
+    document.querySelectorAll('[data-yc-copy]').forEach(btn => {
+      btn.onclick = () => {
+        const parts = String(btn.getAttribute('data-yc-copy') || '').split(':');
+        const comp = state.ycCompanies[Number(parts[0])];
+        const em = comp && comp.contact_intel && comp.contact_intel.emails && comp.contact_intel.emails[Number(parts[1])];
+        if (em && em.address) copyTextClipboard(em.address, 'Email copiado');
+      };
+    });
+    document.querySelectorAll('[data-yc-crm]').forEach(btn => {
+      btn.onclick = () => {
+        const parts = String(btn.getAttribute('data-yc-crm') || '').split(':');
+        const comp = state.ycCompanies[Number(parts[0])];
+        const eidx = Number(parts[1]);
+        const em = (eidx >= 0 && comp && comp.contact_intel && comp.contact_intel.emails) ? comp.contact_intel.emails[eidx] : null;
+        if (comp) addYcToOutreachCrm(comp, em ? em.address : '');
+      };
+    });
+    document.querySelectorAll('[data-yc-add-ats]').forEach(btn => {
+      btn.onclick = () => {
+        const comp = state.ycCompanies[Number(btn.getAttribute('data-yc-add-ats'))];
+        if (comp) addYcAtsPortal(comp);
+      };
+    });
+    const bYcMore = document.getElementById('btnYcLoadMore');
+    if (bYcMore) bYcMore.onclick = () => loadYcCompanies(true);
+
     const hmR = document.getElementById('hmRoleInput');
     if (hmR) hmR.oninput = () => { state.hmRole = hmR.value; };
     const hmC = document.getElementById('hmCityInput');
@@ -3088,6 +3620,30 @@
     if (bHmP) bHmP.onclick = previewHiddenMarket;
     const bHmD = document.getElementById('btnHmCreateDrafts');
     if (bHmD) bHmD.onclick = createHiddenMarketDrafts;
+    const bOpenCrm = document.getElementById('btnOpenCreatedInCrm');
+    if (bOpenCrm && state.hmCampaign) {
+      bOpenCrm.onclick = () => {
+        state.hmTab = 'crm';
+        state.crmSelectedSlug = state.hmCampaign.slug;
+        loadCrmCampaigns(state.hmCampaign.slug);
+      };
+    }
+
+    const crmSel = document.getElementById('crmCampaignSelect');
+    if (crmSel) crmSel.onchange = () => loadCrmCampaigns(crmSel.value);
+    document.querySelectorAll('[data-crm-filter]').forEach(btn => {
+      btn.onclick = () => {
+        state.crmStatusFilter = btn.getAttribute('data-crm-filter') || 'all';
+        render();
+      };
+    });
+    document.querySelectorAll('[data-crm-status]').forEach(sel => {
+      sel.onchange = () => {
+        const cid = sel.getAttribute('data-crm-status');
+        if (state.crmActiveCampaign && cid) updateCrmItemStatus(state.crmActiveCampaign.slug, cid, sel.value);
+      };
+    });
+
     const bBack2 = document.getElementById('btnBackSlide2');
     if (bBack2) bBack2.onclick = () => goSlide(2);
   }

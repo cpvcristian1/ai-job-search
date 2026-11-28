@@ -186,6 +186,7 @@ def render_outreach_sample(
     language: str = "es",
     use_ai: bool = False,
     gateway: lg.LLMGateway | None = None,
+    to_email: str | None = None,
     root: Path | None = None,
 ) -> dict[str, Any]:
     """Render one personalized company outreach draft using verified facts (no auto-send)."""
@@ -238,8 +239,9 @@ def render_outreach_sample(
         subj = subj.replace(token, val)
         body = body.replace(token, val)
 
+    to_addr = str(to_email if to_email is not None else (company_obj.get("to_email") or "")).strip()
     mailto_url = (
-        "mailto:?subject=" + urllib.parse.quote(subj)
+        f"mailto:{urllib.parse.quote(to_addr, safe='@.+_-')}?subject=" + urllib.parse.quote(subj)
         + "&body=" + urllib.parse.quote(body)
     )
 
@@ -250,6 +252,7 @@ def render_outreach_sample(
         "sector": sector_str,
         "web": company_obj.get("web") or "",
         "linkedin": company_obj.get("linkedin") or "",
+        "to_email": to_addr,
         "subject": subj.strip(),
         "body": body.strip(),
         "company_hook": hook,
@@ -568,8 +571,9 @@ def update_campaign_item_status(
     if body is not None:
         target_item["body"] = body.strip()
     if target_item.get("subject") or target_item.get("body"):
+        to_addr = str(target_item.get("to_email") or "").strip()
         target_item["mailto_url"] = (
-            "mailto:?subject=" + urllib.parse.quote(target_item.get("subject") or "")
+            f"mailto:{urllib.parse.quote(to_addr, safe='@.+_-')}?subject=" + urllib.parse.quote(target_item.get("subject") or "")
             + "&body=" + urllib.parse.quote(target_item.get("body") or "")
         )
 
@@ -847,6 +851,167 @@ def build_proof_of_work_pitch(
         "source": source_kind,
         "from_ai": from_ai,
     }
+
+
+def _csv_safe_cell(val: Any) -> str:
+    """Neutralize spreadsheet formula-injection characters before CSV serialization."""
+    s = str(val if val is not None else "")
+    stripped = s.lstrip(" ")
+    if stripped and stripped[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + s
+    return s
+
+
+def export_campaign_csv(campaign: dict[str, Any]) -> str:
+    """Serialize campaign outreach items as UTF-8 BOM CSV with formula-injection guard."""
+    import io
+    buf = io.StringIO()
+    buf.write("\ufeff")
+    cols = [
+        "company",
+        "domain",
+        "batch",
+        "sector",
+        "to_email",
+        "contact_role",
+        "mx_verified",
+        "source_url",
+        "careers_url",
+        "x_handle",
+        "status",
+        "subject",
+        "updated_at",
+    ]
+    writer = csv.writer(buf)
+    writer.writerow(cols)
+    for it in (campaign or {}).get("items") or []:
+        if not isinstance(it, dict):
+            continue
+        row = [
+            it.get("company") or "",
+            it.get("domain") or "",
+            it.get("batch") or "",
+            it.get("sector") or "",
+            it.get("to_email") or "",
+            it.get("contact_role") or "",
+            "yes" if it.get("mx_verified") else "no",
+            it.get("contact_source_url") or "",
+            it.get("careers_url") or "",
+            it.get("x_handle") or "",
+            it.get("status") or "draft",
+            it.get("subject") or "",
+            it.get("updated_at") or "",
+        ]
+        writer.writerow([_csv_safe_cell(v) for v in row])
+    return buf.getvalue()
+
+
+def add_company_to_campaign(
+    company_payload: dict[str, Any],
+    *,
+    slug: str = "yc_outreach",
+    role_title: str = "Software / AI Engineer",
+    language: str = "es",
+    use_ai: bool = False,
+    root: Path | None = None,
+) -> dict[str, Any]:
+    """Add or update a single verified company inside a persistent outreach CRM campaign."""
+    base_root = Path(root) if root else ROOT
+    clean_slug = re.sub(r"[^a-zA-Z0-9_-]", "", str(slug or "yc_outreach")) or "yc_outreach"
+    camp = load_campaign(clean_slug, root=base_root)
+    lang = "en" if (language or "es").lower().startswith("en") else "es"
+    defaults = DEFAULT_TEMPLATES[lang]
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    if not camp:
+        camp = {
+            "slug": clean_slug,
+            "role_title": role_title,
+            "city": str(company_payload.get("city") or "Remoto / Global"),
+            "radius_km": None,
+            "language": lang,
+            "aliases": [],
+            "sectors_excluded": [],
+            "manual_excluded": [],
+            "manual_included": [],
+            "subject_tpl": defaults["subject"],
+            "body_tpl": defaults["body"],
+            "items": [],
+            "activity_log": [
+                {"at": now_iso, "event": "campaign_created", "detail": "Tablero CRM de startups y outreach iniciado"}
+            ],
+        }
+
+    comp_name = str(company_payload.get("company") or company_payload.get("name") or "").strip()
+    if not comp_name:
+        raise ValueError("company es obligatorio")
+    cid = str(company_payload.get("company_id") or company_payload.get("id") or sss.normalize_company_name(comp_name)).strip()
+    to_email = str(company_payload.get("to_email") or "").strip()
+    city_val = str(company_payload.get("city") or company_payload.get("all_locations") or "Remoto").strip()
+    sector_val = str(company_payload.get("sector") or company_payload.get("industry") or "Tech").strip()
+    about_val = str(company_payload.get("about_es") or company_payload.get("one_liner") or "").strip()
+
+    master = resume_schema.load_or_build_master_resume(base_root, persist=False)
+    sample = render_outreach_sample(
+        {
+            "id": cid,
+            "name": comp_name,
+            "cities": [city_val] if city_val else [],
+            "sector": sector_val,
+            "about_es": about_val,
+            "about_en": about_val,
+            "web": company_payload.get("web") or company_payload.get("website") or "",
+            "to_email": to_email,
+        },
+        role_title=str(camp.get("role_title") or role_title),
+        subject_tpl=camp.get("subject_tpl"),
+        body_tpl=camp.get("body_tpl"),
+        resume=master,
+        language=str(camp.get("language") or lang),
+        use_ai=use_ai,
+        to_email=to_email,
+        root=base_root,
+    )
+
+    entry = {
+        "company_id": cid,
+        "company": comp_name,
+        "domain": str(company_payload.get("domain") or "").strip(),
+        "batch": str(company_payload.get("batch") or "").strip(),
+        "cities": [city_val] if city_val else [],
+        "distance_km": None,
+        "sector": sector_val,
+        "web": str(company_payload.get("web") or company_payload.get("website") or "").strip(),
+        "linkedin": str(company_payload.get("linkedin") or "").strip(),
+        "to_email": to_email,
+        "contact_role": str(company_payload.get("contact_role") or "").strip(),
+        "contact_source_url": str(company_payload.get("contact_source_url") or company_payload.get("source_url") or "").strip(),
+        "mx_verified": bool(company_payload.get("mx_verified", False)),
+        "careers_url": str(company_payload.get("careers_url") or "").strip(),
+        "x_handle": str(company_payload.get("x_handle") or "").strip(),
+        "status": "ready",
+        "subject": sample["subject"],
+        "body": sample["body"],
+        "mailto_url": sample["mailto_url"],
+        "updated_at": now_iso,
+    }
+
+    items = list(camp.get("items") or [])
+    idx = next((i for i, it in enumerate(items) if isinstance(it, dict) and it.get("company_id") == cid), None)
+    if idx is not None:
+        if items[idx].get("status") in ("sent_manual", "replied", "interview"):
+            entry["status"] = items[idx]["status"]
+        items[idx] = entry
+    else:
+        items.insert(0, entry)
+    camp["items"] = items
+
+    log = list(camp.get("activity_log") or [])
+    log.insert(0, {"at": now_iso, "event": "company_added", "company": comp_name, "detail": f"Añadida al CRM: {comp_name}"})
+    camp["activity_log"] = log[:100]
+
+    save_campaign(camp, root=base_root)
+    return load_campaign(clean_slug, root=base_root) or camp
 
 
 def main(argv: list[str] | None = None) -> int:

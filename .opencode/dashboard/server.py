@@ -37,10 +37,13 @@ TOOLS_DIR = os.path.join(ROOT, "tools")
 sys.path.insert(0, TOOLS_DIR)
 
 from upload_cv import save_cv, validate_cv_upload
+import ats_scan
 import bullet_refiner
 import check_posting_live
 import company_intel
+import contact_verifier
 import cv_profile_parser
+import yc_directory_sync
 import cv_scorer
 import cv_tailor
 import detect_reposts
@@ -2245,13 +2248,21 @@ class Handler(BaseHTTPRequestHandler):
                 "campaigns": outreach_composer.list_campaigns(root=Path(ROOT)),
             })
         elif path.startswith("/api/campaigns/"):
-            m = re.fullmatch(r"/api/campaigns/([A-Za-z0-9_-]+)(?:/(eml))?", path)
+            m = re.fullmatch(r"/api/campaigns/([A-Za-z0-9_-]+)(?:/(eml|export\.csv))?", path)
             if not m:
                 return self._json({"ok": False, "error": "campaña no válida"}, 404)
             cslug, sub = m.group(1), m.group(2)
             camp = outreach_composer.load_campaign(cslug, root=Path(ROOT))
             if not camp:
                 return self._json({"ok": False, "error": "campaña no encontrada"}, 404)
+            if sub == "export.csv":
+                csv_text = outreach_composer.export_campaign_csv(camp)
+                return self._send(
+                    200,
+                    csv_text.encode("utf-8"),
+                    "text/csv; charset=utf-8",
+                    extra_headers={"Content-Disposition": f'attachment; filename="outreach_{cslug}.csv"'},
+                )
             if sub == "eml":
                 comp_q = (qs.get("company", [""])[0] or "").strip()
                 item = next(
@@ -2271,6 +2282,7 @@ class Handler(BaseHTTPRequestHandler):
                         body_tpl=camp.get("body_tpl"),
                         resume=master,
                         language=str(camp.get("language") or "es"),
+                        to_email=str(item.get("to_email") or ""),
                         root=Path(ROOT),
                     )
                     subj, body_txt = sample["subject"], sample["body"]
@@ -2279,6 +2291,7 @@ class Handler(BaseHTTPRequestHandler):
                 eml_bytes = outreach_composer.build_eml_bytes(
                     subj,
                     body_txt,
+                    to_email=str(item.get("to_email") or ""),
                     sender_name=str(ct.get("name") or ""),
                     sender_email=str(ct.get("email") or ""),
                 )
@@ -2290,6 +2303,43 @@ class Handler(BaseHTTPRequestHandler):
                     extra_headers={"Content-Disposition": f'attachment; filename="borrador_{safe_fname}.eml"'},
                 )
             self._json({"ok": True, "campaign": camp})
+        elif path == "/api/yc/companies":
+            q = (qs.get("q", [""])[0] or "").strip()
+            batch = (qs.get("batch", [""])[0] or "").strip()
+            industry = (qs.get("industry", [""])[0] or "").strip()
+            country = (qs.get("country", [""])[0] or "").strip()
+            hiring_only = (qs.get("hiring", [""])[0] or "").strip().lower() in ("1", "true", "yes")
+            eu_remote_only = (qs.get("eu_remote", [""])[0] or "").strip().lower() in ("1", "true", "yes")
+            has_email_only = (qs.get("has_email", [""])[0] or "").strip().lower() in ("1", "true", "yes")
+            sort_by = (qs.get("sort", ["batch_desc"])[0] or "batch_desc").strip()
+            try:
+                off_n = max(0, int(qs.get("offset", ["0"])[0]))
+            except ValueError:
+                off_n = 0
+            try:
+                lim_n = min(100, max(1, int(qs.get("limit", ["30"])[0])))
+            except ValueError:
+                lim_n = 30
+            yc_res = yc_directory_sync.load_yc_companies(root=Path(ROOT), auto_sync=True)
+            if not yc_res.get("ok"):
+                return self._json({"ok": False, "error": yc_res.get("error") or "Error cargando YC"}, 502)
+            vc_map = contact_verifier.load_verified_contacts_cache(root=Path(ROOT))
+            payload = yc_directory_sync.query_yc_companies(
+                yc_res.get("companies") or [],
+                q=q,
+                batch=batch,
+                industry=industry,
+                country=country,
+                hiring_only=hiring_only,
+                eu_remote_only=eu_remote_only,
+                verified_contacts=vc_map,
+                has_email_only=has_email_only,
+                sort=sort_by,
+                offset=off_n,
+                limit=lim_n,
+            )
+            payload["synced_at"] = yc_res.get("synced_at")
+            self._json(payload)
         elif path == "/report":
             if not os.path.exists(REPORT_PATH):
                 return self._send(404, "no report yet - run /html-report first", "text/plain")
@@ -2962,6 +3012,20 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"ok": True, "campaign": camp})
             except ValueError as exc:
                 self._json({"ok": False, "error": str(exc)}, 400)
+        elif path == "/api/campaigns/add-company":
+            body = self._body()
+            try:
+                camp = outreach_composer.add_company_to_campaign(
+                    body,
+                    slug=str(body.get("slug") or "yc_outreach").strip(),
+                    role_title=str(body.get("role_title") or "Software / AI Engineer").strip(),
+                    language=str(body.get("language") or "es").strip(),
+                    use_ai=bool(body.get("use_ai", False)),
+                    root=Path(ROOT),
+                )
+                self._json({"ok": True, "campaign": camp})
+            except ValueError as exc:
+                self._json({"ok": False, "error": str(exc)}, 400)
         elif path.startswith("/api/campaigns/"):
             m = re.fullmatch(r"/api/campaigns/([A-Za-z0-9_-]+)/(exclusions|samples|item-status)", path)
             if not m:
@@ -3106,6 +3170,84 @@ class Handler(BaseHTTPRequestHandler):
             res = feedback_ranker.reset_feedback(ROOT)
             _OFFERS_CACHE["key"] = None
             self._json(res)
+        elif path == "/api/yc/sync":
+            body = self._body()
+            res = yc_directory_sync.sync_yc_directory(
+                include_all=bool(body.get("all", False)),
+                force=bool(body.get("force", True)),
+                root=Path(ROOT),
+            )
+            self._json(res, 200 if res.get("ok") else 502)
+        elif path == "/api/contacts/discover":
+            body = self._body()
+            batch_in = body.get("companies")
+            force_f = bool(body.get("force", False))
+            if isinstance(batch_in, list) and batch_in:
+                results = []
+                for entry in batch_in[:5]:
+                    if not isinstance(entry, dict):
+                        continue
+                    target = str(entry.get("website") or entry.get("domain") or "").strip()
+                    comp = str(entry.get("company") or entry.get("name") or "").strip()
+                    if not target:
+                        continue
+                    try:
+                        results.append(contact_verifier.discover_company_contacts(target, company=comp, root=Path(ROOT), force=force_f))
+                    except ValueError as exc:
+                        results.append({"ok": False, "domain": target, "error": str(exc)})
+                return self._json({"ok": True, "contacts": results})
+            target = str(body.get("website") or body.get("domain") or "").strip()
+            comp = str(body.get("company") or body.get("name") or "").strip()
+            if not target:
+                return self._json({"ok": False, "error": "domain o website es obligatorio"}, 400)
+            try:
+                res = contact_verifier.discover_company_contacts(target, company=comp, root=Path(ROOT), force=force_f)
+                self._json({"ok": True, "contact": res})
+            except ValueError as exc:
+                self._json({"ok": False, "error": str(exc)}, 400)
+        elif path == "/api/yc/add-ats":
+            body = self._body()
+            provider = str(body.get("ats_provider") or body.get("provider") or "").strip().lower()
+            token = str(body.get("ats_token") or body.get("token") or "").strip()
+            company = str(body.get("company") or token).strip()
+            note = str(body.get("note") or "YC Direct Careers ATS").strip()
+            allowed_providers = {"greenhouse", "ashby", "lever", "workable", "smartrecruiters", "personio", "recruitee", "bamboohr"}
+            if provider not in allowed_providers:
+                return self._json({"ok": False, "error": f"Proveedor ATS no soportado: {provider}"}, 400)
+            try:
+                ats_scan._validate_greenhouse_token(token)
+            except ValueError as exc:
+                return self._json({"ok": False, "error": str(exc)}, 400)
+            ats_path = Path(ROOT) / "ats_portals.json"
+            data = {"version": 1, "boards": []}
+            if ats_path.is_file():
+                try:
+                    loaded = json.loads(ats_path.read_text(encoding="utf-8"))
+                    if isinstance(loaded, dict) and isinstance(loaded.get("boards"), list):
+                        data = loaded
+                except (OSError, ValueError):
+                    pass
+            boards = data["boards"]
+            exists = any(
+                isinstance(b, dict)
+                and str(b.get("provider") or "").lower() == provider
+                and str(b.get("token") or "").lower() == token.lower()
+                for b in boards
+            )
+            added = False
+            if not exists:
+                boards.append({"company": company, "token": token, "provider": provider, "note": note})
+                fd, tmp = tempfile.mkstemp(dir=str(ats_path.parent), prefix=".ats_", suffix=".tmp")
+                try:
+                    with os.fdopen(fd, "w", encoding="utf-8") as f:
+                        json.dump(data, f, ensure_ascii=False, indent=2)
+                    os.replace(tmp, str(ats_path))
+                except BaseException:
+                    if os.path.exists(tmp):
+                        os.unlink(tmp)
+                    raise
+                added = True
+            self._json({"ok": True, "added": added, "already_exists": exists, "total_boards": len(boards)})
         else:
             self._json({"error": "not found"}, 404)
 

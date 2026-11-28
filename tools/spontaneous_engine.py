@@ -416,6 +416,7 @@ def target_companies(
     language: str = "es",
     use_ai_aliases: bool = False,
     include_open_source: bool = False,
+    include_yc: bool = False,
     root: Path | None = None,
     data: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
@@ -467,6 +468,30 @@ def target_companies(
                     "size": "Open Source",
                     "n": 1,
                 })
+    if include_yc:
+        try:
+            import yc_directory_sync as _yc_sync
+            yc_cached = _yc_sync.load_yc_companies(root=base_root, auto_sync=False)
+            for ycc in yc_cached.get("companies") or []:
+                if not isinstance(ycc, dict) or not ycc.get("is_hiring"):
+                    continue
+                yid = _company_id(ycc)
+                if not yid or yid in existing_ids:
+                    continue
+                existing_ids.add(yid)
+                yc_cities = ["Remoto"] if ycc.get("is_remote") else [c.strip() for c in str(ycc.get("all_locations") or "").split(",") if c.strip()][:2]
+                raw_companies.append({
+                    "name": ycc["name"],
+                    "cities": yc_cities or ["Global"],
+                    "sector": ycc.get("industry") or "Tech",
+                    "web": ycc.get("website") or "",
+                    "about": {"es": ycc.get("one_liner") or "", "en": ycc.get("one_liner") or ""},
+                    "size": f"YC {ycc.get('batch') or ''}".strip(),
+                    "employees": ycc.get("team_size") or None,
+                    "n": 1,
+                })
+        except Exception:
+            pass
     sector_counter: Counter[str] = Counter()
     sector_excluded_counter: Counter[str] = Counter()
     eligible: list[dict[str, Any]] = []
