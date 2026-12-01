@@ -219,9 +219,10 @@ class TestPlaywrightAutofill(unittest.TestCase):
 
     def test_autofill_specific_field_values(self):
         """Verify that specific expected values were filled."""
+        from unittest.mock import patch
         from tools.playwright_autofill import autofill_form
 
-        with tempfile.TemporaryDirectory() as d:
+        with tempfile.TemporaryDirectory() as d, patch("tools.llm_gateway.gateway_is_alive", return_value=False):
             result = autofill_form(self.form_url, output_dir=Path(d))
 
         summary = result["summary"]

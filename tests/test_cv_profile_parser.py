@@ -48,6 +48,7 @@ class TestCVProfileParser(unittest.TestCase):
         with patch("cv_profile_parser.extract_pdf_text", return_value=SAMPLE_CV_TEXT), \
              patch.object(gw, "is_llamacpp_alive", return_value=False), \
              patch.object(gw, "is_ollama_alive", return_value=False), \
+             patch.object(gw, "is_cloud_active", return_value=False), \
              patch("llm_gateway.find_llamacpp_binary", return_value=None), \
              patch("llm_gateway.find_ollama_binary", return_value=None):
             res = cpp.extract_profile_from_pdf(

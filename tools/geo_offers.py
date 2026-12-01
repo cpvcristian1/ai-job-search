@@ -22,7 +22,6 @@ Clean-room implementation of the high-signal UX patterns identified in
 
 from __future__ import annotations
 
-import re
 import sys
 import urllib.parse
 from collections import Counter
