@@ -2170,7 +2170,11 @@
     const ks = (state.describeData && state.describeData.keyword_scan) || {};
     const matched = (ks.matched_skills && ks.matched_skills.length ? ks.matched_skills : off.matched_skills) || [];
     const gaps = (ks.gap_skills && ks.gap_skills.length ? ks.gap_skills : off.gap_skills) || [];
-    const basePct = Number(ks.coverage_pct != null ? ks.coverage_pct : (off.unified_match_pct || off.rank_score || 74));
+    const basePct = Number(
+      off.unified_match_pct != null
+        ? off.unified_match_pct
+        : (off.rank_score != null ? off.rank_score : (ks.coverage_pct != null ? ks.coverage_pct : (off.keyword_coverage_pct || 74)))
+    );
     const bonus = Math.min(20, state.confirmedSkills.size * 4);
     const pct = Math.min(99, Math.max(25, Math.round(basePct + bonus)));
     const favActive = isFavorite(off);
