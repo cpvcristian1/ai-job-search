@@ -1271,7 +1271,7 @@ def _read_offers_locked(path=None):
     today_date = date.today()
     try:
         st = os.stat(path)
-        cache_key = ("v3-new3d", today_date.isoformat(), os.path.abspath(path), st.st_mtime_ns, st.st_size, res_digest, rules_digest, fb_digest)
+        cache_key = ("v4-triage", today_date.isoformat(), os.path.abspath(path), st.st_mtime_ns, st.st_size, res_digest, rules_digest, fb_digest)
         if _OFFERS_CACHE["key"] == cache_key and _OFFERS_CACHE["offers"] is not None:
             return _OFFERS_CACHE["offers"]
         if is_default_path and os.path.isfile(_OFFERS_DISK_CACHE):
