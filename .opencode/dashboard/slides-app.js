@@ -48,6 +48,7 @@
     filterSpain: false,
     filterRemote: false,
     filterNewOnly: false,
+    filterNew24h: false,
     filterTriage: '',
     newOffersCount3d: 0,
     hideNoise: false,
@@ -541,6 +542,7 @@
     if (state.filterSpain) params.set('spain', '1');
     if (state.filterRemote) params.set('remote', '1');
     if (state.filterNewOnly) params.set('new_only', '1');
+    if (state.filterNew24h) params.set('new_24h', '1');
     if (state.filterTriage) params.set('triage', state.filterTriage);
     if (state.hideNoise) {
       params.set('hide_recruiters', '1');
@@ -576,10 +578,11 @@
   }
 
   function isFilterChipActive(id) {
-    if (id === 'all') return !state.filterSpain && !state.filterRemote && !state.filterNewOnly && !state.filterTriage;
+    if (id === 'all') return !state.filterSpain && !state.filterRemote && !state.filterNewOnly && !state.filterNew24h && !state.filterTriage;
     if (id === 'es') return Boolean(state.filterSpain);
     if (id === 'remote') return Boolean(state.filterRemote);
     if (id === 'new3d') return Boolean(state.filterNewOnly);
+    if (id === 'new24h') return Boolean(state.filterNew24h);
     if (id === 'match' || id === 'needs_review' || id === 'mismatch') return state.filterTriage === id;
     return false;
   }
@@ -710,6 +713,7 @@
     if (state.filterSpain) params.set('spain', '1');
     if (state.filterRemote) params.set('remote', '1');
     if (state.filterNewOnly) params.set('new_only', '1');
+    if (state.filterNew24h) params.set('new_24h', '1');
     if (state.filterTriage) params.set('triage', state.filterTriage);
     if (state.hideNoise) {
       params.set('hide_recruiters', '1');
@@ -2130,6 +2134,7 @@
       <div class="chip-row">
         ${[
           { id: 'all', label: 'Todos' },
+          { id: 'new24h', label: 'Últimas 24h' },
           { id: 'new3d', label: 'Nuevas (3d)' },
           { id: 'es', label: 'España' },
           { id: 'remote', label: 'Remoto' },
@@ -2240,7 +2245,9 @@
               <span class="pill-badge pill-badge--ok" style="flex-shrink:0;">${mPct}%</span>
             </div>
             <div class="chip-row">
-              ${o.is_new_3d ? `<span class="pill-badge pill-badge--ok">Nueva · ${Number(o.new_days_left || 3)}d</span>` : ''}
+              ${o.is_new_24h ? `<span class="pill-badge pill-badge--ok">Últimas 24h</span>` : (o.is_new_3d ? `<span class="pill-badge pill-badge--ok">Nueva · ${Number(o.new_days_left || 3)}d</span>` : '')}
+              ${(o.age_days != null && Number(o.age_days) > 21) ? `<span class="pill-badge pill-badge--warn">&gt;21d (antigua)</span>` : ''}
+              ${o.deadline ? `<span class="chip">Plazo: ${esc(o.deadline)}</span>` : ''}
               <span class="chip">${I.svg('mapPin', '', 14)} ${esc(o.hiring_jurisdiction || o.location || 'Remoto / España')}</span>
               ${sSal ? `<span class="chip chip--ok">${esc(sSal)}</span>` : ''}
               ${o.is_direct_ats ? `<span class="chip chip--ok">${I.svg('shieldCheck', '', 14)} Web directa</span>` : ''}
@@ -3071,7 +3078,9 @@
           </div>
           ${(o.is_new_3d || stLabel || sSal || o.ghost_reason || (o.dealbreaker_violations && o.dealbreaker_violations.length) || o.is_recruiter) ? `
             <div class="chip-row">
-              ${o.is_new_3d ? `<span class="pill-badge pill-badge--ok">Nueva · ${Number(o.new_days_left || 3)}d</span>` : ''}
+              ${o.is_new_24h ? `<span class="pill-badge pill-badge--ok">Últimas 24h</span>` : (o.is_new_3d ? `<span class="pill-badge pill-badge--ok">Nueva · ${Number(o.new_days_left || 3)}d</span>` : '')}
+              ${(o.age_days != null && Number(o.age_days) > 21) ? `<span class="pill-badge pill-badge--warn">&gt;21d (antigua)</span>` : ''}
+              ${o.deadline ? `<span class="chip">Plazo: ${esc(o.deadline)}</span>` : ''}
               ${stLabel ? `<span class="${stClass}">${stLabel}</span>` : ''}
               ${sSal ? `<span class="chip chip--ok">${esc(sSal)}</span>` : ''}
               ${o.is_recruiter ? `<span class="pill-badge pill-badge--warn">Intermediario</span>` : ''}
@@ -3467,6 +3476,7 @@
           state.filterSpain = false;
           state.filterRemote = false;
           state.filterNewOnly = false;
+          state.filterNew24h = false;
           state.filterTriage = '';
         } else if (f === 'es') {
           state.filterSpain = !state.filterSpain;
@@ -3474,6 +3484,8 @@
           state.filterRemote = !state.filterRemote;
         } else if (f === 'new3d') {
           state.filterNewOnly = !state.filterNewOnly;
+        } else if (f === 'new24h') {
+          state.filterNew24h = !state.filterNew24h;
         } else if (f === 'match' || f === 'needs_review' || f === 'mismatch') {
           state.filterTriage = (state.filterTriage === f) ? '' : f;
           if (state.browseMode === 'map') state.browseMode = 'list';

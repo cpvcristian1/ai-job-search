@@ -1222,6 +1222,43 @@ def _fetch_freehire(portal, query="", limit=30, opener=None, sleep_fn=None):
     return out
 
 
+def _fetch_boe_rss(portal, query="", limit=40, opener=None):
+    """Fetch official Spanish BOE Section II.B (Oposiciones y concursos) RSS feed."""
+    import xml.etree.ElementTree as ET
+    url = str(portal.get("url") or "https://www.boe.es/rss/boe.php?s=2B").strip()
+    try:
+        raw = _open(url, opener=opener)
+        root = ET.fromstring(raw.decode("utf-8", "replace"))
+    except (urllib.error.URLError, OSError, ValueError, ET.ParseError) as exc:
+        raise PortalError(f"{portal.get('id')}: error BOE RSS ({exc})")
+
+    out = []
+    for item in root.findall(".//item"):
+        title = html_lib.unescape((item.findtext("title") or "").strip())
+        if not title or title.lower() == "sumario":
+            continue
+        link = (item.findtext("link") or "").strip()
+        desc = html_lib.unescape(re.sub(r"<[^>]+>", " ", item.findtext("description") or "")).strip()
+        cat = (item.findtext("category") or "BOE Empleo Público").strip()
+        pub = normalize_date(item.findtext("pubDate"))
+        out.append({
+            "id": link or title[:100],
+            "title": title[:160],
+            "company": cat[:80] or "BOE / Administración Pública",
+            "url": link,
+            "location": "España",
+            "remote": False,
+            "remote_scope": "eu_compatible",
+            "category": "institutional",
+            "posted_date": pub,
+            "description": desc[:2000],
+            "skills": [],
+        })
+        if len(out) >= limit:
+            break
+    return out
+
+
 def fetch_portal(portal, query="", limit=25, opener=None, runner=None):
     """Return the normalised offers of one portal.
 
@@ -1234,6 +1271,8 @@ def fetch_portal(portal, query="", limit=25, opener=None, runner=None):
         data = _fetch_hn_whoishiring(portal, query, effective_limit, opener=opener)
     elif kind == "freehire":
         data = _fetch_freehire(portal, query, effective_limit, opener=opener)
+    elif kind == "boe_rss":
+        data = _fetch_boe_rss(portal, query, effective_limit, opener=opener)
     elif kind == "github_hiring":
         data = _fetch_github_hiring(portal, query, effective_limit, opener=opener)
     elif kind == "github_markdown":

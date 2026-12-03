@@ -494,6 +494,40 @@
       "remote_field": "remote",
       "enabled": false,
       "note": "Opcional si instalas python-jobspy."
+    },
+    {
+      "id": "nodesk",
+      "name": "NoDesk (Remote)",
+      "type": "rss",
+      "url": "https://nodesk.co/remote-jobs/index.xml",
+      "default_limit": 60,
+      "fields": {
+        "title": "title",
+        "url": "link",
+        "posted_date": "pubDate",
+        "description": "description"
+      },
+      "remote": "always",
+      "enabled": true,
+      "note": "Ofertas 100% remotas curadas en NoDesk RSS."
+    },
+    {
+      "id": "boe-empleo",
+      "name": "BOE Empleo Público (España)",
+      "type": "api",
+      "adapter": "boe_rss",
+      "category": "institutional",
+      "url": "https://www.boe.es/rss/boe.php?s=2B",
+      "default_limit": 40,
+      "fields": {
+        "title": "title",
+        "url": "link",
+        "posted_date": "pubDate",
+        "description": "description"
+      },
+      "remote": "never",
+      "enabled": true,
+      "note": "Convocatorias oficiales BOE Sección II.B (Oposiciones, escalas técnicas y concursos)."
     }
   ]
 }

@@ -1271,7 +1271,7 @@ def _read_offers_locked(path=None):
     today_date = date.today()
     try:
         st = os.stat(path)
-        cache_key = ("v4-triage", today_date.isoformat(), os.path.abspath(path), st.st_mtime_ns, st.st_size, res_digest, rules_digest, fb_digest)
+        cache_key = ("v5-24h", today_date.isoformat(), os.path.abspath(path), st.st_mtime_ns, st.st_size, res_digest, rules_digest, fb_digest)
         if _OFFERS_CACHE["key"] == cache_key and _OFFERS_CACHE["offers"] is not None:
             return _OFFERS_CACHE["offers"]
         if is_default_path and os.path.isfile(_OFFERS_DISK_CACHE):
@@ -1321,6 +1321,13 @@ def _read_offers_locked(path=None):
             continue
         raw_skills = [s for s in (e.get("skills") or []) if isinstance(s, str)]
         is_new_3d, days_left_3d, disc_str = _new_offer_window(e, today_date, max_days=3)
+        is_new_24h, _, _ = _new_offer_window(e, today_date, max_days=1)
+        age_days = None
+        if disc_str:
+            try:
+                age_days = max(0, (today_date - date.fromisoformat(disc_str)).days)
+            except ValueError:
+                age_days = None
         item = {
             "key": key,
             "title": e.get("title"),
@@ -1331,6 +1338,8 @@ def _read_offers_locked(path=None):
             "portal": e.get("portal"),
             "discovered_at": disc_str,
             "is_new_3d": is_new_3d,
+            "is_new_24h": is_new_24h,
+            "age_days": age_days,
             "new_days_left": days_left_3d,
             "first_seen": e.get("first_seen") or e.get("posted_date"),
             "posted_date": e.get("posted_date") or e.get("first_seen"),
@@ -1362,6 +1371,8 @@ def _read_offers_locked(path=None):
                 item["regions"] = cls.get("regions")
             if not item["salary"]:
                 item["salary"] = cls.get("salary")
+            if not item["deadline"] and cls.get("deadline"):
+                item["deadline"] = cls.get("deadline")
             if cls.get("is_recruiter"):
                 item["is_recruiter"] = True
         try:
@@ -1820,6 +1831,7 @@ class Handler(BaseHTTPRequestHandler):
             hide_gh_f = (qs.get("hide_ghosts", [""])[0] or "").strip().lower() in ("1", "true", "yes")
             hide_db_f = (qs.get("hide_dealbreakers", [""])[0] or "").strip().lower() in ("1", "true", "yes")
             new_only_f = (qs.get("new_only", [""])[0] or "").strip().lower() in ("1", "true", "yes")
+            new_24h_f = (qs.get("new_24h", [""])[0] or "").strip().lower() in ("1", "true", "yes")
             triage_f = (qs.get("triage", [""])[0] or "").strip().lower()
             try:
                 new_days_f = max(1, int(qs.get("new_days", ["3"])[0] or "3"))
@@ -1833,9 +1845,11 @@ class Handler(BaseHTTPRequestHandler):
                 by_portal_counts[p_name] = by_portal_counts.get(p_name, 0) + 1
                 if o.get("is_new_3d"):
                     new_count_3d += 1
-            if q or exclude_terms or portal_f or sen_f or wp_f or rem_f or spain_f or dir_f or hide_rec_f or hide_gh_f or hide_db_f or new_only_f or triage_f:
+            if q or exclude_terms or portal_f or sen_f or wp_f or rem_f or spain_f or dir_f or hide_rec_f or hide_gh_f or hide_db_f or new_only_f or new_24h_f or triage_f:
                 out_f = []
                 for o in offers:
+                    if new_24h_f and not o.get("is_new_24h"):
+                        continue
                     if triage_f and str(o.get("triage_bucket") or "needs_review").lower() != triage_f:
                         continue
                     if new_only_f:

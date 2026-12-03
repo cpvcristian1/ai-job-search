@@ -340,6 +340,45 @@ _ELIGIBLE_GEO_RE = re.compile(
 )
 
 
+_DEADLINE_NUM_RE = re.compile(
+    r"(?i:(?:plazo(?:\s+de\s+inscripci[oó]n)?|hasta\s+el|cierre|deadline|closes?\s+on|apply\s+by)\s*[:\-]?\s*)"
+    r"(\d{4}-\d{2}-\d{2}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4})",
+)
+_MONTHS_ES = {
+    "enero": 1, "febrero": 2, "marzo": 3, "abril": 4, "mayo": 5, "junio": 6,
+    "julio": 7, "agosto": 8, "septiembre": 9, "setiembre": 9, "octubre": 10, "noviembre": 11, "diciembre": 12,
+}
+_DEADLINE_TEXT_ES_RE = re.compile(
+    r"(?i:(?:plazo(?:\s+de\s+inscripci[oó]n)?|hasta\s+el|cierre)\s*[:\-]?\s*)"
+    r"(\d{1,2})\s+de\s+([a-záéíóú]+)(?:\s+de\s+(\d{4}))?",
+)
+
+
+def extract_deadline(text: str) -> str:
+    """Extract ISO date (YYYY-MM-DD) for application deadline when explicitly stated."""
+    blob = str(text or "")
+    m = _DEADLINE_NUM_RE.search(blob)
+    if m:
+        raw = m.group(1)
+        if re.match(r"^\d{4}-\d{2}-\d{2}$", raw):
+            return raw
+        parts = re.split(r"[/-]", raw)
+        if len(parts) == 3:
+            d_i, m_i, y_i = int(parts[0]), int(parts[1]), int(parts[2])
+            if y_i < 100:
+                y_i += 2000
+            if 1 <= m_i <= 12 and 1 <= d_i <= 31:
+                return f"{y_i:04d}-{m_i:02d}-{d_i:02d}"
+    m2 = _DEADLINE_TEXT_ES_RE.search(blob)
+    if m2:
+        d_i = int(m2.group(1))
+        mon = _MONTHS_ES.get(m2.group(2).lower())
+        y_i = int(m2.group(3)) if m2.group(3) else 2026
+        if mon and 1 <= d_i <= 31:
+            return f"{y_i:04d}-{mon:02d}-{d_i:02d}"
+    return ""
+
+
 def evaluate_geo_eligibility(offer: dict[str, Any], description: str = "") -> str:
     """Three-valued geographic eligibility (`eligible`, `ineligible`, `unknown`) inspired by ADR 0003.
 
@@ -430,6 +469,7 @@ def classify_offer(offer: dict[str, Any], description: str = "") -> dict[str, An
         "salary": pay,
         "conditions": conditions,
         "is_recruiter": recruiter,
+        "deadline": offer.get("deadline") or extract_deadline(desc),
         "geo_eligibility": triage["geo_eligibility"],
         "triage_bucket": triage["triage_bucket"],
         "triage_reasons": triage["triage_reasons"],
