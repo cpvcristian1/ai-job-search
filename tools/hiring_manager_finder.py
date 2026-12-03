@@ -75,6 +75,7 @@ _AGGREGATOR_OR_BOARD_HOSTS = {
     "getonbrd.com", "weworkremotely.com", "news.ycombinator.com", "github.com",
     "t.me", "boards.greenhouse.io", "job-boards.greenhouse.io", "jobs.lever.co",
     "jobs.ashbyhq.com", "apply.workable.com", "jobs.smartrecruiters.com",
+    "freehire.me", "nodesk.co", "aidevboard.com", "welcometothejungle.com", "boe.es",
 }
 
 _LINKEDIN_IN_RE = re.compile(r"https?://(?:[a-z]{2,3}\.)?linkedin\.com/in/([A-Za-z0-9_-]{3,80})", re.IGNORECASE)
