@@ -1228,7 +1228,10 @@ def _fetch_boe_rss(portal, query="", limit=40, opener=None):
     url = str(portal.get("url") or "https://www.boe.es/rss/boe.php?s=2B").strip()
     try:
         raw = _open(url, opener=opener)
-        root = ET.fromstring(raw.decode("utf-8", "replace"))
+        enc = "iso-8859-1" if b"iso-8859-1" in raw[:120].lower() else "utf-8"
+        xml_txt = raw.decode(enc, "replace")
+        xml_txt = re.sub(r'encoding=["\']ISO-8859-1["\']', 'encoding="UTF-8"', xml_txt, count=1, flags=re.IGNORECASE)
+        root = ET.fromstring(xml_txt)
     except (urllib.error.URLError, OSError, ValueError, ET.ParseError) as exc:
         raise PortalError(f"{portal.get('id')}: error BOE RSS ({exc})")
 
