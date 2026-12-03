@@ -325,6 +325,83 @@ def extract_conditions(text: str, max_quotes: int = 3, max_chars: int = 240) -> 
     }
 
 
+CLASSIFIER_VERSION = "v2"
+
+_INELIGIBLE_GEO_RE = re.compile(
+    r"\b(?:us\s+only|usa\s+only|u\.s\.\s+only|united\s+states\s+only|north\s+america\s+only|"
+    r"us\s+citizens?\s+only|must\s+be\s+(?:located|based|authorized\s+to\s+work)\s+in\s+the\s+(?:us|u\.s\.|united\s+states)|"
+    r"no\s+visa\s+sponsorship|security\s+clearance\s+required)\b",
+    re.IGNORECASE,
+)
+_ELIGIBLE_GEO_RE = re.compile(
+    r"\b(?:spain|españa|espana|madrid|barcelona|valencia|bilbao|sevilla|m[aá]laga|"
+    r"europe|european|emea|cet|cest|eu\s+only|eu/uk|uk\s*/\s*eu|worldwide|anywhere|global)\b",
+    re.IGNORECASE,
+)
+
+
+def evaluate_geo_eligibility(offer: dict[str, Any], description: str = "") -> str:
+    """Three-valued geographic eligibility (`eligible`, `ineligible`, `unknown`) inspired by ADR 0003.
+
+    Explicit description restrictions override generic `remote` flags; missing country/timezone
+    remains `unknown` rather than falsely marking EU/Spain eligibility.
+    """
+    scope = str(offer.get("remote_scope") or "").strip().lower()
+    loc = str(offer.get("location") or "").strip()
+    hiring_jur = str(offer.get("hiring_jurisdiction") or "").strip()
+    desc = str(description or offer.get("description") or "")[:2000]
+    blob = f" {loc} {hiring_jur} {desc} "
+
+    if _INELIGIBLE_GEO_RE.search(blob) or scope == "us_only":
+        return "ineligible"
+    if scope in ("eu_compatible", "global") or _ELIGIBLE_GEO_RE.search(f" {loc} {hiring_jur} "):
+        return "eligible"
+    if _ELIGIBLE_GEO_RE.search(desc[:800]):
+        return "eligible"
+    return "unknown"
+
+
+def evaluate_triage(
+    offer: dict[str, Any],
+    description: str = "",
+    *,
+    unified_match_pct: float | None = None,
+    dealbreakers: list[str] | None = None,
+) -> dict[str, Any]:
+    """Classify an offer into 3 triage buckets (`match` | `needs_review` | `mismatch`) with evidence."""
+    geo_elig = evaluate_geo_eligibility(offer, description=description)
+    score = unified_match_pct if unified_match_pct is not None else offer.get("unified_match_pct")
+    db_list = dealbreakers if dealbreakers is not None else (offer.get("dealbreaker_violations") or [])
+    desc = str(description or offer.get("description") or "").strip()
+    reasons: list[str] = []
+
+    if db_list:
+        reasons.append(str(db_list[0]))
+        return {"geo_eligibility": geo_elig, "triage_bucket": "mismatch", "triage_reasons": reasons}
+    if geo_elig == "ineligible":
+        reasons.append("Restricción geográfica incompatible")
+        return {"geo_eligibility": geo_elig, "triage_bucket": "mismatch", "triage_reasons": reasons}
+    if score is not None and float(score) < 42:
+        reasons.append(f"Encaje bajo ({int(round(float(score)))}%)")
+        return {"geo_eligibility": geo_elig, "triage_bucket": "mismatch", "triage_reasons": reasons}
+
+    # Never reject solely for missing salary; surface unknowns in needs_review
+    if geo_elig == "unknown":
+        reasons.append("Elegibilidad remota/país sin confirmar")
+    if not desc:
+        reasons.append("Sin descripción detallada")
+    if offer.get("is_recruiter"):
+        reasons.append("Intermediario / consultora")
+    if score is not None and float(score) < 65:
+        reasons.append(f"Encaje intermedio ({int(round(float(score)))}%)")
+
+    if reasons:
+        return {"geo_eligibility": geo_elig, "triage_bucket": "needs_review", "triage_reasons": reasons[:3]}
+
+    reasons.append("Elegible y alineada con el perfil")
+    return {"geo_eligibility": geo_elig, "triage_bucket": "match", "triage_reasons": reasons}
+
+
 def classify_offer(offer: dict[str, Any], description: str = "") -> dict[str, Any]:
     """Classify an offer dictionary deterministically (0 LLM tokens)."""
     title = str(offer.get("title") or "")
@@ -342,8 +419,10 @@ def classify_offer(offer: dict[str, Any], description: str = "") -> dict[str, An
     recruiter = bool(offer.get("is_recruiter")) or is_recruiter_company(
         str(offer.get("company") or ""), desc
     )
+    triage = evaluate_triage({**offer, "is_recruiter": recruiter}, description=desc)
 
     return {
+        "classifier_version": CLASSIFIER_VERSION,
         "workplace": workplace,
         "seniority": seniority,
         "regions": regions,
@@ -351,4 +430,7 @@ def classify_offer(offer: dict[str, Any], description: str = "") -> dict[str, An
         "salary": pay,
         "conditions": conditions,
         "is_recruiter": recruiter,
+        "geo_eligibility": triage["geo_eligibility"],
+        "triage_bucket": triage["triage_bucket"],
+        "triage_reasons": triage["triage_reasons"],
     }

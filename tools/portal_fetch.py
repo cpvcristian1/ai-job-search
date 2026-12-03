@@ -285,25 +285,103 @@ def normalize_job(job, portal):
         desc_txt = " ".join(desc_txt.split())[:1500]
         if desc_txt:
             out["description"] = desc_txt
-    for extra_key in ("salary", "workplace", "seniority", "years", "ats", "regions"):
+    for extra_key in (
+        "salary", "workplace", "seniority", "years", "ats", "regions",
+        "direct_emails", "hn_author", "author_role_hint", "hn_url",
+        "apply_instruction", "equity_mentioned", "timezone_restrictions",
+        "location_restrictions", "remote_scope",
+    ):
         if job.get(extra_key) is not None:
             out[extra_key] = job.get(extra_key)
-    if out.get("salary") is None and (job.get("salary_min") is not None or job.get("salary_max") is not None):
-        try:
-            s_min = job.get("salary_min") if job.get("salary_min") is not None else job.get("salary_max")
-            s_max = job.get("salary_max") if job.get("salary_max") is not None else job.get("salary_min")
-            s_min_i = int(round(float(s_min)))
-            s_max_i = int(round(float(s_max)))
-            if 10_000 <= s_min_i <= 1_000_000 and s_min_i <= s_max_i <= 1_000_000:
-                out["salary"] = {
-                    "min": s_min_i,
-                    "max": s_max_i,
-                    "currency": str(job.get("salary_currency") or "USD").upper(),
-                    "period": "year",
-                }
-        except (TypeError, ValueError):
-            pass
+    if out.get("timezone_restrictions") is None and isinstance(job.get("timezoneRestrictions"), list):
+        out["timezone_restrictions"] = [x for x in job["timezoneRestrictions"] if x is not None][:12]
+    if out.get("location_restrictions") is None and isinstance(job.get("locationRestrictions"), list):
+        out["location_restrictions"] = [str(x).strip() for x in job["locationRestrictions"] if str(x).strip()][:12]
+    if out.get("salary") is None:
+        raw_min = job.get("salary_min") if job.get("salary_min") is not None else job.get("minSalary")
+        raw_max = job.get("salary_max") if job.get("salary_max") is not None else job.get("maxSalary")
+        if raw_min is not None or raw_max is not None:
+            try:
+                s_min = raw_min if raw_min is not None else raw_max
+                s_max = raw_max if raw_max is not None else raw_min
+                s_min_i = int(round(float(s_min)))
+                s_max_i = int(round(float(s_max)))
+                if 10_000 <= s_min_i <= 1_000_000 and s_min_i <= s_max_i <= 1_000_000:
+                    out["salary"] = {
+                        "min": s_min_i,
+                        "max": s_max_i,
+                        "currency": str(job.get("salary_currency") or job.get("currency") or "USD").upper(),
+                        "period": "year",
+                    }
+            except (TypeError, ValueError):
+                pass
+    if out.get("remote_scope") is None and (
+        out.get("remote") or out.get("timezone_restrictions") or out.get("location_restrictions")
+    ):
+        out["remote_scope"] = classify_remote_scope(
+            out.get("location") or "",
+            timezone_restrictions=out.get("timezone_restrictions"),
+            location_restrictions=out.get("location_restrictions"),
+            description=out.get("description") or "",
+            remote=bool(out.get("remote")),
+        )
     return out
+
+
+_EU_SCOPE_TOKENS = (
+    "spain", "españa", "espana", "europe", "european", "emea", "cet", "cest",
+    "utc+1", "utc+2", "gmt+1", "gmt+2", "madrid", "barcelona", "eu only", "eu/uk", "uk / eu", "uk/eu",
+)
+_GLOBAL_SCOPE_TOKENS = ("worldwide", "anywhere", "global", "remote (global)", "international")
+_US_ONLY_TOKENS = (
+    "us only", "usa only", "u.s. only", "united states only", "north america only",
+    "us citizen", "us-only", "remote (us)", "remote - us", "remote, us",
+)
+
+
+def classify_remote_scope(
+    location="",
+    *,
+    timezone_restrictions=None,
+    location_restrictions=None,
+    description="",
+    remote=False,
+):
+    """Classify remote work compatibility for EU/Spain (CET): eu_compatible | global | us_only | other."""
+    tz_list = timezone_restrictions if isinstance(timezone_restrictions, (list, tuple)) else []
+    loc_list = location_restrictions if isinstance(location_restrictions, (list, tuple)) else []
+    loc_str = " ".join([str(location or "")] + [str(x) for x in loc_list]).lower()
+    desc_head = str(description or "")[:600].lower()
+    blob = f" {loc_str} {desc_head} "
+
+    # Numeric UTC offsets (e.g. Himalayas timezoneRestrictions: [-1, 0, 1, 2, 3])
+    num_offsets = []
+    for item in tz_list:
+        try:
+            num_offsets.append(float(item))
+        except (TypeError, ValueError):
+            m = re.search(r"(?:utc|gmt)\s*([+-]?\d{1,2})", str(item), re.IGNORECASE)
+            if m:
+                num_offsets.append(float(m.group(1)))
+    if num_offsets:
+        if any(0 <= off <= 2 for off in num_offsets):
+            return "eu_compatible"
+        if all(-10 <= off <= -4 for off in num_offsets):
+            return "us_only"
+
+    if any(tok in blob for tok in _EU_SCOPE_TOKENS):
+        return "eu_compatible"
+    if any(tok in blob for tok in _GLOBAL_SCOPE_TOKENS):
+        return "global"
+    if any(tok in blob for tok in _US_ONLY_TOKENS):
+        return "us_only"
+    if loc_list:
+        low_locs = [str(x).strip().lower() for x in loc_list if str(x).strip()]
+        if low_locs and all(x in ("us", "usa", "united states", "canada", "north america") for x in low_locs):
+            return "us_only"
+    if remote and not loc_list and not tz_list and not str(location or "").strip():
+        return "global"
+    return "other"
 
 
 # ------------------------------------------------------------------ fetchers
@@ -520,6 +598,76 @@ def _matches_query(offer, terms):
     return any(term in haystack for term in terms)
 
 
+_HN_EMAIL_RE = re.compile(r"\b([A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{2,120}\.[A-Za-z]{2,12})\b")
+_HN_OBFUSCATED_EMAIL_RE = re.compile(
+    r"\b([A-Za-z0-9._%+-]{1,64})\s*(?:\[at\]|\(at\)|\{at\})\s*([A-Za-z0-9.-]{2,120})\s*(?:\[dot\]|\(dot\)|\{dot\}|\.)\s*([A-Za-z]{2,12})\b",
+    re.IGNORECASE,
+)
+_HN_URL_RE = re.compile(r"https?://[^\s\)\]>\"']+")
+_HN_ATS_HINTS = (
+    "ashbyhq.com", "greenhouse.io", "lever.co", "workable.com", "tally.so",
+    "workatastartup.com", "ycombinator.com/companies", "rippling.com", "bamboohr.com",
+    "teamtailor.com", "smartrecruiters.com", "wellfound.com",
+)
+_HN_ROLE_HINTS = (
+    (re.compile(r"\b(co-?founder|founder)\b", re.IGNORECASE), "Founder / Co-Founder"),
+    (re.compile(r"\b(cto|chief technology officer)\b", re.IGNORECASE), "CTO"),
+    (re.compile(r"\b(ceo|chief executive officer)\b", re.IGNORECASE), "CEO"),
+    (re.compile(r"\b(hiring manager|engineering manager|vp of engineering|head of)\b", re.IGNORECASE), "Hiring Manager"),
+)
+_HN_APPLY_INSTR_RE = re.compile(
+    r"(?:mention|include|put|subject|title|note)[^.\n]{0,60}\bHN\b[^.\n]{0,40}",
+    re.IGNORECASE,
+)
+_HN_EQUITY_RE = re.compile(r"\b(equity|stock options|esop|rsu|\d+(?:\.\d+)?%\s*[-–]\s*\d+(?:\.\d+)?%)\b", re.IGNORECASE)
+
+
+def _extract_hn_signals(txt_clean, author=""):
+    """Extract direct emails, ATS apply URL, author role hint, equity and apply note from an HN comment."""
+    emails = []
+    seen_e = set()
+    for m in _HN_EMAIL_RE.finditer(txt_clean):
+        em = m.group(1).strip().lower()
+        if em not in seen_e and not em.startswith(("noreply@", "no-reply@")):
+            seen_e.add(em)
+            emails.append(em)
+    for m in _HN_OBFUSCATED_EMAIL_RE.finditer(txt_clean):
+        em = f"{m.group(1)}@{m.group(2)}.{m.group(3)}".strip().lower()
+        if em not in seen_e and not em.startswith(("noreply@", "no-reply@")):
+            seen_e.add(em)
+            emails.append(em)
+
+    urls = [m.group(0).rstrip(".,;:") for m in _HN_URL_RE.finditer(txt_clean)]
+    ats_url = ""
+    for u in urls:
+        ul = u.lower()
+        if any(h in ul for h in _HN_ATS_HINTS):
+            ats_url = u
+            break
+    if not ats_url:
+        for u in urls:
+            ul = u.lower()
+            if any(tok in ul for tok in ("/careers", "/jobs", "/apply", "/join")):
+                ats_url = u
+                break
+
+    role_hint = ""
+    for rx, label in _HN_ROLE_HINTS:
+        if rx.search(txt_clean[:900]):
+            role_hint = label
+            break
+
+    instr_m = _HN_APPLY_INSTR_RE.search(txt_clean)
+    return {
+        "direct_emails": emails[:4],
+        "ats_url": ats_url,
+        "hn_author": str(author or "").strip(),
+        "author_role_hint": role_hint,
+        "apply_instruction": instr_m.group(0).strip()[:140] if instr_m else "",
+        "equity_mentioned": bool(_HN_EQUITY_RE.search(txt_clean)),
+    }
+
+
 def _fetch_hn_whoishiring(portal, query="", limit=25, opener=None):
     """Fetch recent comments from the latest monthly 'Ask HN: Who is hiring?' thread via Algolia."""
     from datetime import timedelta
@@ -543,11 +691,11 @@ def _fetch_hn_whoishiring(portal, query="", limit=25, opener=None):
 
     # Backward compatibility with single-response mock openers returning comments directly
     hits = []
+    story_id = None
     require_story_title = True
     if any(isinstance(h, dict) and h.get("comment_text") for h in step1_hits):
         hits = step1_hits
     else:
-        story_id = None
         for h in step1_hits:
             if not isinstance(h, dict):
                 continue
@@ -559,9 +707,10 @@ def _fetch_hn_whoishiring(portal, query="", limit=25, opener=None):
                     break
         if story_id:
             q_part = f"query={q_enc}&" if q_enc else ""
+            per_page = max(50, min(100, int(limit or 25) * 2))
             comment_url = (
                 f"https://hn.algolia.com/api/v1/search_by_date?{q_part}"
-                f"tags=comment,story_{urllib.parse.quote(story_id)}&hitsPerPage=50"
+                f"tags=comment,story_{urllib.parse.quote(story_id)}&hitsPerPage={per_page}"
             )
             hits = _get_hits(comment_url) or []
             require_story_title = False
@@ -577,6 +726,9 @@ def _fetch_hn_whoishiring(portal, query="", limit=25, opener=None):
     for hit in hits:
         if not isinstance(hit, dict):
             continue
+        # Skip nested Q&A/reply comments when parent_id is present and differs from the thread story_id
+        if story_id and hit.get("parent_id") is not None and str(hit.get("parent_id")) != str(story_id):
+            continue
         if require_story_title:
             story_title = html_lib.unescape(str(hit.get("story_title") or "")).strip()
             if not re.match(r"^Ask HN:\s*Who is hiring\?", story_title, flags=re.IGNORECASE):
@@ -591,16 +743,31 @@ def _fetch_hn_whoishiring(portal, query="", limit=25, opener=None):
         title = parts[1][:120] if len(parts) > 1 else first_line[:100]
         loc = parts[2][:80] if len(parts) > 2 else ("Remote" if "remote" in first_line.lower() else "")
         oid = str(hit.get("objectID") or "")
-        out.append({
+        hn_url = f"https://news.ycombinator.com/item?id={oid}" if oid else "https://news.ycombinator.com/jobs"
+        sig = _extract_hn_signals(txt_clean, author=hit.get("author") or "")
+        is_rem = "remote" in txt_clean.lower() or "remoto" in txt_clean.lower()
+        row = {
             "title": title,
             "company": company,
-            "url": f"https://news.ycombinator.com/item?id={oid}" if oid else "https://news.ycombinator.com/jobs",
+            "url": sig["ats_url"] or hn_url,
+            "hn_url": hn_url,
             "location": loc,
-            "remote": "remote" in txt_clean.lower() or "remoto" in txt_clean.lower(),
+            "remote": is_rem,
+            "remote_scope": classify_remote_scope(loc, description=txt_clean, remote=is_rem),
             "posted_date": normalize_date(hit.get("created_at")),
             "description": txt_clean[:2500],
             "skills": [],
-        })
+            "equity_mentioned": sig["equity_mentioned"],
+        }
+        if sig["direct_emails"]:
+            row["direct_emails"] = sig["direct_emails"]
+        if sig["hn_author"]:
+            row["hn_author"] = sig["hn_author"]
+        if sig["author_role_hint"]:
+            row["author_role_hint"] = sig["author_role_hint"]
+        if sig["apply_instruction"]:
+            row["apply_instruction"] = sig["apply_instruction"]
+        out.append(row)
         if len(out) >= limit:
             break
     return out
@@ -955,6 +1122,106 @@ def _fetch_telegram_channel(portal, query="", limit=60, opener=None):
     return out[:limit]
 
 
+_FREEHIRE_MAX_BYTES = 2 * 1024 * 1024
+
+
+def _parse_retry_after_seconds(value):
+    if value is None:
+        return None
+    s = str(value).strip()
+    if not s or len(s) > 128:
+        return None
+    try:
+        num = float(s)
+        return min(30.0, max(0.0, num))
+    except ValueError:
+        return None
+
+
+def _fetch_freehire(portal, query="", limit=30, opener=None, sleep_fn=None):
+    """Fetch jobs from Freehire public API (`freehire.me/api/v1/agent/jobs/search`) with pacing & 429 handling."""
+    import os
+    import time
+
+    base_url = str(portal.get("url") or "https://freehire.me/api/v1/agent/jobs/search").strip()
+    page_size = max(1, min(50, int(portal.get("page_size") or 20)))
+    max_records = max(1, min(120, int(limit or portal.get("default_limit") or 30)))
+    token = os.environ.get("FREEHIRE_API_TOKEN", "").strip()
+    pause = sleep_fn if sleep_fn is not None else (time.sleep if opener is None else (lambda _s: None))
+
+    out = []
+    offset = 0
+    page_idx = 0
+    while len(out) < max_records:
+        if page_idx > 0:
+            pause(1.1)
+        page_idx += 1
+        params = {"limit": str(min(page_size, max_records - len(out))), "offset": str(offset)}
+        if (query or "").strip():
+            params["q"] = str(query).strip()
+        sep = "&" if "?" in base_url else "?"
+        url = f"{base_url}{sep}{urllib.parse.urlencode(params)}"
+
+        raw = b""
+        for attempt in range(2):
+            try:
+                if opener is not None:
+                    raw = opener(url)
+                else:
+                    hdrs = {"User-Agent": USER_AGENT, "Accept": "application/json"}
+                    if token:
+                        hdrs["Authorization"] = f"Bearer {token}"
+                    req = urllib.request.Request(url, headers=hdrs)
+                    with urllib.request.urlopen(req, timeout=DEFAULT_TIMEOUT) as resp:
+                        raw = resp.read(_FREEHIRE_MAX_BYTES + 1)
+                break
+            except urllib.error.HTTPError as exc:
+                if exc.code == 429 and attempt == 0:
+                    wait_s = _parse_retry_after_seconds(exc.headers.get("Retry-After") if exc.headers else None)
+                    pause(wait_s if wait_s is not None else 2.0)
+                    continue
+                raise PortalError(f"{portal.get('id')}: error HTTP Freehire ({exc.code})")
+            except (urllib.error.URLError, OSError) as exc:
+                raise PortalError(f"{portal.get('id')}: error Freehire ({exc})")
+
+        if len(raw) > _FREEHIRE_MAX_BYTES:
+            raise PortalError(f"{portal.get('id')}: respuesta Freehire excede 2MB")
+        try:
+            doc = json.loads(raw.decode("utf-8", "replace"))
+        except ValueError as exc:
+            raise PortalError(f"{portal.get('id')}: JSON invalido Freehire ({exc})")
+
+        rows = doc.get("data") if isinstance(doc, dict) else (doc if isinstance(doc, list) else [])
+        if not isinstance(rows, list) or not rows:
+            break
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            loc = str(row.get("location") or row.get("country") or "").strip()
+            is_rem = bool(row.get("remote")) or ("remote" in loc.lower()) or (str(row.get("work_mode") or "").lower() == "remote")
+            out.append({
+                "id": str(row.get("id") or row.get("slug") or row.get("title") or "")[:120],
+                "title": str(row.get("title") or "").strip(),
+                "company": str(row.get("company") or row.get("company_name") or "").strip() or None,
+                "url": str(row.get("url") or row.get("apply_url") or "").strip() or None,
+                "location": loc or None,
+                "remote": is_rem,
+                "remote_scope": classify_remote_scope(loc, description=str(row.get("description") or ""), remote=is_rem),
+                "posted_date": normalize_date(row.get("posted_at") or row.get("published_at") or row.get("created_at")),
+                "description": str(row.get("description") or "")[:2000],
+                "skills": row.get("skills") or row.get("tags") or [],
+                "salary_min": row.get("salary_min"),
+                "salary_max": row.get("salary_max"),
+                "salary_currency": row.get("salary_currency") or row.get("currency") or "USD",
+            })
+            if len(out) >= max_records:
+                break
+        if len(rows) < int(params["limit"]):
+            break
+        offset += len(rows)
+    return out
+
+
 def fetch_portal(portal, query="", limit=25, opener=None, runner=None):
     """Return the normalised offers of one portal.
 
@@ -965,6 +1232,8 @@ def fetch_portal(portal, query="", limit=25, opener=None, runner=None):
     kind = portal.get("adapter") or portal.get("type", "api")
     if kind == "hn_whoishiring":
         data = _fetch_hn_whoishiring(portal, query, effective_limit, opener=opener)
+    elif kind == "freehire":
+        data = _fetch_freehire(portal, query, effective_limit, opener=opener)
     elif kind == "github_hiring":
         data = _fetch_github_hiring(portal, query, effective_limit, opener=opener)
     elif kind == "github_markdown":

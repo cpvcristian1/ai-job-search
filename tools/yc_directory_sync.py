@@ -146,6 +146,7 @@ def normalize_yc_company(raw: dict[str, Any]) -> dict[str, Any]:
         team_size = 0
 
     yc_url = str(raw.get("url") or (f"https://www.ycombinator.com/companies/{slug}" if slug else "")).strip()
+    waas_url = f"https://www.workatastartup.com/companies/{slug}" if slug else ""
     cid = slug or domain or re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or str(raw.get("id") or "yc")
 
     return {
@@ -155,6 +156,7 @@ def normalize_yc_company(raw: dict[str, Any]) -> dict[str, Any]:
         "domain": domain,
         "website": website or (f"https://{domain}" if domain else ""),
         "yc_url": yc_url,
+        "waas_url": waas_url,
         "batch": batch,
         "batch_rank": _parse_batch_rank(batch),
         "industry": industry,

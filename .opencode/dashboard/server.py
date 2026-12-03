@@ -47,9 +47,11 @@ import yc_directory_sync
 import cv_scorer
 import cv_tailor
 import detect_reposts
+import email_permutator
 import feedback_ranker
 import form_inspector
 import geo_offers
+import hiring_manager_finder
 import interview_coach
 import keyword_scanner
 import lifecycle as lc
@@ -1446,6 +1448,20 @@ def _read_offers_locked(path=None):
                     item["feedback_delta"] = delta
             except Exception:
                 pass
+        try:
+            tr = offer_classify.evaluate_triage(
+                item,
+                desc_text,
+                unified_match_pct=item.get("unified_match_pct"),
+                dealbreakers=item.get("dealbreaker_violations") or [],
+            )
+            item["geo_eligibility"] = tr["geo_eligibility"]
+            item["triage_bucket"] = tr["triage_bucket"]
+            item["triage_reasons"] = tr["triage_reasons"]
+        except Exception:
+            item["geo_eligibility"] = "unknown"
+            item["triage_bucket"] = "needs_review"
+            item["triage_reasons"] = []
         offers.append(item)
 
     def sort_key(o):
@@ -1804,6 +1820,7 @@ class Handler(BaseHTTPRequestHandler):
             hide_gh_f = (qs.get("hide_ghosts", [""])[0] or "").strip().lower() in ("1", "true", "yes")
             hide_db_f = (qs.get("hide_dealbreakers", [""])[0] or "").strip().lower() in ("1", "true", "yes")
             new_only_f = (qs.get("new_only", [""])[0] or "").strip().lower() in ("1", "true", "yes")
+            triage_f = (qs.get("triage", [""])[0] or "").strip().lower()
             try:
                 new_days_f = max(1, int(qs.get("new_days", ["3"])[0] or "3"))
             except ValueError:
@@ -1816,9 +1833,11 @@ class Handler(BaseHTTPRequestHandler):
                 by_portal_counts[p_name] = by_portal_counts.get(p_name, 0) + 1
                 if o.get("is_new_3d"):
                     new_count_3d += 1
-            if q or exclude_terms or portal_f or sen_f or wp_f or rem_f or spain_f or dir_f or hide_rec_f or hide_gh_f or hide_db_f or new_only_f:
+            if q or exclude_terms or portal_f or sen_f or wp_f or rem_f or spain_f or dir_f or hide_rec_f or hide_gh_f or hide_db_f or new_only_f or triage_f:
                 out_f = []
                 for o in offers:
+                    if triage_f and str(o.get("triage_bucket") or "needs_review").lower() != triage_f:
+                        continue
                     if new_only_f:
                         is_recent = bool(o.get("is_new_3d")) if new_days_f == 3 else _new_offer_window(o, today_f, max_days=new_days_f)[0]
                         if not is_recent:
@@ -1988,13 +2007,64 @@ class Handler(BaseHTTPRequestHandler):
                 target.get("description")
                 or (("Skills requeridas: " + ", ".join(target.get("skills") or [])) if target.get("skills") else target.get("title") or "")
             )
-            ats_txt, _ = _offers_resume_context()
-            kw = keyword_scanner.scan_resume_against_job(
-                ats_txt,
-                job_title=str(target.get("title") or ""),
-                job_description=desc_text,
-                explicit_skills=target.get("skills") or None,
-            )
+            force_eval = (qs.get("force", ["0"])[0] or "0").strip().lower() in ("1", "true", "yes")
+            ats_txt, res_digest = _offers_resume_context()
+            try:
+                db_rules = (read_settings() or {}).get("dealbreakers") or {}
+            except Exception:
+                db_rules = {}
+            rules_digest = hashlib.sha1(json.dumps(db_rules, sort_keys=True).encode("utf-8")).hexdigest()[:10]
+            cfg_fp = f"{res_digest}:{rules_digest}"
+            content_blob = json.dumps({
+                "title": target.get("title") or "",
+                "desc": desc_text[:2000],
+                "loc": target.get("location") or "",
+                "sal": target.get("salary") or "",
+            }, sort_keys=True, ensure_ascii=False)
+            content_hash = hashlib.sha1(content_blob.encode("utf-8")).hexdigest()[:12]
+
+            eval_cache_path = Path(ROOT) / "job_scraper" / "fit_eval_cache.json"
+            eval_cache = {}
+            if eval_cache_path.is_file():
+                try:
+                    loaded_ec = json.loads(eval_cache_path.read_text(encoding="utf-8"))
+                    if isinstance(loaded_ec, dict):
+                        eval_cache = loaded_ec
+                except Exception:
+                    eval_cache = {}
+            eval_key = str(target.get("key") or target.get("url") or "").strip()
+            prev_eval = eval_cache.get(eval_key) if (eval_key and isinstance(eval_cache.get(eval_key), dict)) else None
+
+            if prev_eval and not force_eval:
+                old_settings = str(prev_eval.get("config_fingerprint") or "") != cfg_fp
+                posting_updated = str(prev_eval.get("content_hash") or "") != content_hash
+                kw = prev_eval.get("keyword_scan") or keyword_scanner.scan_resume_against_job(
+                    ats_txt,
+                    job_title=str(target.get("title") or ""),
+                    job_description=desc_text,
+                    explicit_skills=target.get("skills") or None,
+                )
+                fit_breakdown_saved = prev_eval.get("fit_breakdown")
+                eval_freshness = {
+                    "stale": bool(old_settings or posting_updated),
+                    "old_settings": bool(old_settings),
+                    "posting_updated": bool(posting_updated),
+                    "evaluated_at": str(prev_eval.get("evaluated_at") or ""),
+                }
+            else:
+                kw = keyword_scanner.scan_resume_against_job(
+                    ats_txt,
+                    job_title=str(target.get("title") or ""),
+                    job_description=desc_text,
+                    explicit_skills=target.get("skills") or None,
+                )
+                fit_breakdown_saved = None
+                eval_freshness = {
+                    "stale": False,
+                    "old_settings": False,
+                    "posting_updated": False,
+                    "evaluated_at": date.today().isoformat(),
+                }
             cls = offer_classify.classify_offer(target, desc_text)
             intel = {}
             if target.get("company"):
@@ -2060,18 +2130,40 @@ class Handler(BaseHTTPRequestHandler):
             elif est_sal:
                 highlights.append(f"Banda salarial estimada: {est_sal}")
 
-            stack_score = int(round(max(18, min(99, float(kw.get("coverage_pct") or target.get("keyword_coverage_pct") or 58)))))
-            sen_val = str(cls.get("seniority") or target.get("seniority") or "").lower()
-            seniority_score = 88 if sen_val in ("mid", "senior", "mid-senior") else (62 if sen_val in ("junior", "principal") else 78)
-            logistics_score = 96 if (target.get("remote") or _is_spain_offer(target)) else 64
-            gap_n = len(kw.get("gap_skills") or [])
-            growth_score = int(round(max(32, min(98, 96 - gap_n * 8))))
-            fit_breakdown = {
-                "stack": stack_score,
-                "seniority": seniority_score,
-                "logistics": logistics_score,
-                "growth": growth_score,
-            }
+            if fit_breakdown_saved and isinstance(fit_breakdown_saved, dict):
+                fit_breakdown = fit_breakdown_saved
+            else:
+                stack_score = int(round(max(18, min(99, float(kw.get("coverage_pct") or target.get("keyword_coverage_pct") or 58)))))
+                sen_val = str(cls.get("seniority") or target.get("seniority") or "").lower()
+                seniority_score = 88 if sen_val in ("mid", "senior", "mid-senior") else (62 if sen_val in ("junior", "principal") else 78)
+                logistics_score = 96 if (target.get("remote") or _is_spain_offer(target)) else 64
+                gap_n = len(kw.get("gap_skills") or [])
+                growth_score = int(round(max(32, min(98, 96 - gap_n * 8))))
+                fit_breakdown = {
+                    "stack": stack_score,
+                    "seniority": seniority_score,
+                    "logistics": logistics_score,
+                    "growth": growth_score,
+                }
+                if eval_key:
+                    try:
+                        eval_cache_path.parent.mkdir(parents=True, exist_ok=True)
+                        eval_cache[eval_key] = {
+                            "config_fingerprint": cfg_fp,
+                            "content_hash": content_hash,
+                            "keyword_scan": kw,
+                            "fit_breakdown": fit_breakdown,
+                            "evaluated_at": eval_freshness["evaluated_at"],
+                        }
+                        if len(eval_cache) > 500:
+                            for k_old in list(eval_cache.keys())[:-400]:
+                                eval_cache.pop(k_old, None)
+                        fd_ec, tmp_ec = tempfile.mkstemp(dir=str(eval_cache_path.parent), prefix=".fit_", suffix=".tmp")
+                        with os.fdopen(fd_ec, "w", encoding="utf-8") as f_ec:
+                            json.dump(eval_cache, f_ec, ensure_ascii=False)
+                        os.replace(tmp_ec, str(eval_cache_path))
+                    except Exception:
+                        pass
             details = {
                 "description_text": clean_desc,
                 "highlights": highlights,
@@ -2092,6 +2184,7 @@ class Handler(BaseHTTPRequestHandler):
                 "classification": cls,
                 "company_intel": intel,
                 "details": details,
+                "eval_freshness": eval_freshness,
             })
         elif path == "/api/profile-skills":
             self._json({"skills": load_profile_skills(ROOT)})
@@ -3248,6 +3341,65 @@ class Handler(BaseHTTPRequestHandler):
                     raise
                 added = True
             self._json({"ok": True, "added": added, "already_exists": exists, "total_boards": len(boards)})
+        elif path == "/api/offers/decision-maker":
+            body = self._body()
+            offer_in = body.get("offer") if isinstance(body.get("offer"), dict) else None
+            key_q = str(body.get("key") or "").strip()
+            catalog = _OFFERS_CACHE.get("offers") or []
+            if offer_in is None and key_q:
+                catalog = read_offers() or []
+                offer_in = next((o for o in catalog if o.get("key") == key_q), None)
+            if not isinstance(offer_in, dict):
+                return self._json({"ok": False, "error": "offer o key válido es obligatorio"}, 400)
+            res = hiring_manager_finder.resolve_decision_maker(
+                offer_in,
+                root=Path(ROOT),
+                force=bool(body.get("force", False)),
+                check_public_pages=bool(body.get("check_public_pages", True)),
+                catalog=catalog or None,
+            )
+            self._json(res)
+        elif path == "/api/contacts/permutate":
+            body = self._body()
+            first = str(body.get("first_name") or "").strip()
+            last = str(body.get("last_name") or "").strip()
+            dom = str(body.get("domain") or "").strip()
+            if not first or not dom:
+                return self._json({"ok": False, "error": "first_name y domain son obligatorios"}, 400)
+            try:
+                cands = email_permutator.generate_email_permutations(
+                    first,
+                    last,
+                    dom,
+                    detected_pattern=str(body.get("detected_pattern") or ""),
+                )
+            except ValueError as exc:
+                return self._json({"ok": False, "error": str(exc)}, 400)
+            verify_flag = bool(body.get("verify_mailbox", False))
+            mx_ok = False
+            if verify_flag and cands:
+                for idx, cand in enumerate(cands[:3]):
+                    try:
+                        v = email_permutator.verify_email_candidate(cand["email"], dom, root=Path(ROOT))
+                        cand["mx_verified"] = v["mx_verified"]
+                        cand["mailbox_status"] = v["mailbox_status"]
+                        if idx == 0:
+                            mx_ok = bool(v["mx_verified"])
+                    except Exception:
+                        cand["mx_verified"] = False
+                        cand["mailbox_status"] = "unknown"
+            self._json({"ok": True, "domain": dom, "mx_verified": mx_ok, "candidates": cands})
+        elif path == "/api/outreach/followups":
+            body = self._body()
+            offer_in = body.get("offer") if isinstance(body.get("offer"), dict) else {}
+            res = outreach_composer.build_followup_sequence(
+                offer_in,
+                recipient_name=str(body.get("recipient_name") or ""),
+                to_email=str(body.get("to_email") or ""),
+                language=str(body.get("language") or "es"),
+                root=Path(ROOT),
+            )
+            self._json(res)
         else:
             self._json({"error": "not found"}, 404)
 

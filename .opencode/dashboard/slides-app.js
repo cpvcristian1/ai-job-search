@@ -48,6 +48,7 @@
     filterSpain: false,
     filterRemote: false,
     filterNewOnly: false,
+    filterTriage: '',
     newOffersCount3d: 0,
     hideNoise: false,
     searchQuery: '',
@@ -93,10 +94,20 @@
     templateId: 'modern',
     maskContact: false,
 
-    // Slide 6 (Apply)
+    // Slide 6 (Apply & Decision-Maker)
     pitchText: '',
     pitchTone: 'professional',
     pitchLoading: false,
+    dmLoading: false,
+    dmData: null,
+    permFirst: '',
+    permLast: '',
+    permDomain: '',
+    permLoading: false,
+    permResults: [],
+    followupsOpen: false,
+    followupsLoading: false,
+    followupsList: [],
 
     // Slide 7 (Interview)
     interviewLoading: false,
@@ -530,6 +541,7 @@
     if (state.filterSpain) params.set('spain', '1');
     if (state.filterRemote) params.set('remote', '1');
     if (state.filterNewOnly) params.set('new_only', '1');
+    if (state.filterTriage) params.set('triage', state.filterTriage);
     if (state.hideNoise) {
       params.set('hide_recruiters', '1');
       params.set('hide_ghosts', '1');
@@ -564,10 +576,11 @@
   }
 
   function isFilterChipActive(id) {
-    if (id === 'all') return !state.filterSpain && !state.filterRemote && !state.filterNewOnly;
+    if (id === 'all') return !state.filterSpain && !state.filterRemote && !state.filterNewOnly && !state.filterTriage;
     if (id === 'es') return Boolean(state.filterSpain);
     if (id === 'remote') return Boolean(state.filterRemote);
     if (id === 'new3d') return Boolean(state.filterNewOnly);
+    if (id === 'match' || id === 'needs_review' || id === 'mismatch') return state.filterTriage === id;
     return false;
   }
 
@@ -697,6 +710,7 @@
     if (state.filterSpain) params.set('spain', '1');
     if (state.filterRemote) params.set('remote', '1');
     if (state.filterNewOnly) params.set('new_only', '1');
+    if (state.filterTriage) params.set('triage', state.filterTriage);
     if (state.hideNoise) {
       params.set('hide_recruiters', '1');
       params.set('hide_ghosts', '1');
@@ -952,6 +966,13 @@
     state.tailorError = '';
     state.interviewQuestions = [];
     state.interviewEval = null;
+    state.dmData = null;
+    state.permFirst = '';
+    state.permLast = '';
+    state.permDomain = '';
+    state.permResults = [];
+    state.followupsOpen = false;
+    state.followupsList = [];
     state.describeLoading = true;
     goSlide(4);
 
@@ -1204,6 +1225,93 @@
       }
     } catch (e) {
       showToast('Error comparando ofertas: ' + e.message);
+    }
+  }
+
+  async function resolveOfferDecisionMaker() {
+    if (!state.selectedOffer || state.dmLoading) return;
+    state.dmLoading = true;
+    render();
+    try {
+      const res = await api('/api/offers/decision-maker', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ offer: state.selectedOffer }),
+      }, 20000);
+      if (res && res.ok) {
+        state.dmData = res;
+        if (res.domain && !state.permDomain) state.permDomain = res.domain;
+        const people = res.extracted_people || [];
+        if (people.length && people[0].name && !people[0].name.startsWith('@') && !state.permFirst) {
+          const parts = String(people[0].name).trim().split(/\s+/);
+          state.permFirst = parts[0] || '';
+          state.permLast = parts.slice(1).join(' ');
+        }
+      }
+    } catch (e) {
+      showToast('No pude analizar el responsable: ' + e.message);
+    } finally {
+      state.dmLoading = false;
+      render();
+    }
+  }
+
+  async function permutateDecisionMakerEmail() {
+    const first = String(state.permFirst || '').trim();
+    const dom = String(state.permDomain || (state.dmData && state.dmData.domain) || '').trim();
+    if (!first || !dom) {
+      showToast('Indica al menos nombre y dominio de la empresa');
+      return;
+    }
+    state.permLoading = true;
+    render();
+    try {
+      const res = await api('/api/contacts/permutate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          first_name: first,
+          last_name: String(state.permLast || '').trim(),
+          domain: dom,
+          verify_mailbox: true,
+        }),
+      }, 15000);
+      if (res && res.ok) {
+        state.permResults = Array.isArray(res.candidates) ? res.candidates : [];
+      }
+    } catch (e) {
+      showToast('Error generando emails: ' + e.message);
+    } finally {
+      state.permLoading = false;
+      render();
+    }
+  }
+
+  async function loadOfferFollowups(toEmail) {
+    if (!state.selectedOffer || state.followupsLoading) return;
+    state.followupsOpen = true;
+    state.followupsLoading = true;
+    render();
+    try {
+      const recip = [state.permFirst, state.permLast].filter(Boolean).join(' ').trim();
+      const res = await api('/api/outreach/followups', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          offer: state.selectedOffer,
+          recipient_name: recip,
+          to_email: toEmail || (state.permResults[0] && state.permResults[0].email) || '',
+          language: 'es',
+        }),
+      });
+      if (res && res.ok && Array.isArray(res.followups)) {
+        state.followupsList = res.followups;
+      }
+    } catch (e) {
+      showToast('Error preparando seguimientos: ' + e.message);
+    } finally {
+      state.followupsLoading = false;
+      render();
     }
   }
 
@@ -2025,6 +2133,9 @@
           { id: 'new3d', label: 'Nuevas (3d)' },
           { id: 'es', label: 'España' },
           { id: 'remote', label: 'Remoto' },
+          { id: 'match', label: 'Match' },
+          { id: 'needs_review', label: 'Revisar' },
+          { id: 'mismatch', label: 'Descartar' },
         ].map(f => `
           <button class="chip ${isFilterChipActive(f.id) ? 'chip--active' : ''}" data-filter="${f.id}" aria-pressed="${isFilterChipActive(f.id) ? 'true' : 'false'}">${f.label}</button>
         `).join('')}
@@ -2192,6 +2303,10 @@
     const circ = 2 * Math.PI * r;
     const dash = circ - (pct / 100) * circ;
     const fb = det.fit_breakdown || null;
+    const ef = (state.describeData && state.describeData.eval_freshness) || null;
+    const staleLabel = ef && ef.stale
+      ? (ef.posting_updated ? 'Oferta actualizada' : 'Evaluado con perfil anterior')
+      : '';
     const hasQueueNav = Array.isArray(state.inspectQueue) && state.inspectQueue.length > 1 && state.inspectIndex >= 0;
 
     return {
@@ -2220,6 +2335,8 @@
               <h1 class="slide-h2" style="margin-top:2px;">${esc(off.title || 'Puesto')}</h1>
               <div style="margin-top:6px; display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                 <span class="pill-badge pill-badge--ok">${pct >= 75 ? 'Muy buen encaje' : 'Encaje mejorable'}</span>
+                ${staleLabel ? `<span class="pill-badge pill-badge--warn">${esc(staleLabel)}</span>` : ''}
+                ${staleLabel ? `<button id="btnRecalcFit" type="button" class="chip" style="min-height:32px; padding:4px 10px; border-color:var(--accent); color:var(--accent); font-weight:700;">${I.svg('refresh', '', 14)} Recalcular</button>` : ''}
                 <button id="btnToggleFavSlide4" class="chip" style="min-height:32px; padding:4px 10px; ${favActive ? 'border-color:var(--accent);color:var(--accent);font-weight:700;' : ''}">
                   ${I.svg(favActive ? 'heartFilled' : 'heart', '', 15)} ${favActive ? 'Guardada' : 'Guardar'}
                 </button>
@@ -2424,6 +2541,110 @@
           <button id="btnGenCopyPitch" class="btn-soft" style="min-height:44px; font-size:14px;" ${state.pitchLoading ? 'disabled' : ''}>
             ${I.svg('mail', '', 17)} ${state.pitchText ? 'Copiar mensaje otra vez' : 'Generar y copiar mensaje corto'}
           </button>
+        </div>
+
+        <div class="glass-card" style="display:flex; flex-direction:column; gap:10px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+            <div>
+              <div style="font-weight:800;">¿Quién está detrás de este puesto?</div>
+              <div class="slide-caption" style="font-size:12.5px;">Contacta directo al responsable del equipo sin quedarte solo en el formulario ATS.</div>
+            </div>
+          </div>
+          <button id="btnResolveDm" type="button" class="btn-soft" style="min-height:42px; font-size:13.5px;" ${state.dmLoading ? 'disabled' : ''}>
+            ${I.svg('shieldCheck', '', 16)} ${state.dmLoading ? 'Analizando equipo y empresa...' : (state.dmData ? 'Actualizar responsable' : 'Identificar responsable del puesto')}
+          </button>
+          ${state.dmData ? (() => {
+            const dm = state.dmData;
+            const titles = Array.isArray(dm.target_titles) ? dm.target_titles : [];
+            const people = Array.isArray(dm.extracted_people) ? dm.extracted_people : [];
+            const directEmails = Array.isArray(dm.direct_emails) ? dm.direct_emails : [];
+            const xray = dm.xray_links || {};
+            const inboxes = Array.isArray(dm.public_inboxes) ? dm.public_inboxes : [];
+            const hv = dm.hiring_velocity || null;
+            const scopeLabel = dm.remote_scope === 'eu_compatible' ? 'Compatible EU/CET'
+              : (dm.remote_scope === 'global' ? 'Remoto Global'
+              : (dm.remote_scope === 'us_only' ? 'Solo US' : ''));
+            const subj = encodeURIComponent(`Candidatura · ${off.title || 'Puesto'} en ${off.company || 'equipo'}`);
+            const bodyQ = encodeURIComponent(state.pitchText || '');
+            return `
+              <div style="display:flex; flex-direction:column; gap:8px; padding-top:4px; border-top:1px solid var(--glass-outline);">
+                <div class="chip-row">
+                  <span class="pill-badge pill-badge--accent">Equipo: ${esc(dm.team || 'engineering')}</span>
+                  ${dm.is_small_startup ? `<span class="pill-badge pill-badge--ok">Startup &lt;30 pers.</span>` : ''}
+                  ${hv && hv.actively_hiring ? `<span class="pill-badge pill-badge--ok">Actively Hiring · ${hv.open_roles_count} vacantes</span>` : (hv && hv.open_roles_count >= 2 ? `<span class="chip">${hv.open_roles_count} vacantes</span>` : '')}
+                  ${dm.equity_mentioned ? `<span class="pill-badge pill-badge--ok">Equity</span>` : ''}
+                  ${scopeLabel ? `<span class="chip">${esc(scopeLabel)}</span>` : ''}
+                  ${dm.mx_verified ? `<span class="pill-badge pill-badge--ok">MX OK (${esc(dm.domain || '')})</span>` : (dm.domain ? `<span class="chip">${esc(dm.domain)}</span>` : '')}
+                </div>
+                ${titles.length ? `<div class="slide-caption" style="font-size:12.5px;"><strong>Cargos objetivo:</strong> ${esc(titles.slice(0, 4).join(' · '))}</div>` : ''}
+                ${directEmails.length ? `
+                  <div style="display:flex; flex-direction:column; gap:5px; padding:8px 10px; border-radius:10px; background:var(--glass-surface-strong); border:1px solid var(--glass-outline);">
+                    <div style="font-size:12px; font-weight:800; color:var(--accent);">EMAIL DIRECTO VERIFICADO EN OFERTA</div>
+                    ${directEmails.slice(0, 2).map(em => `
+                      <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; font-size:12.5px;">
+                        <strong style="overflow:hidden; text-overflow:ellipsis;">${esc(em)}</strong>
+                        <a href="mailto:${esc(em)}?subject=${subj}&body=${bodyQ}" class="btn-soft" style="min-height:30px; padding:3px 10px; font-size:11.5px; text-decoration:none; flex-shrink:0;">Enviar</a>
+                      </div>`).join('')}
+                    ${dm.apply_instruction ? `<div class="slide-caption" style="font-size:11.5px;">Nota: ${esc(dm.apply_instruction)}</div>` : ''}
+                  </div>` : ''}
+                ${people.length ? `
+                  <div style="display:flex; flex-direction:column; gap:4px; padding:8px 10px; border-radius:10px; background:var(--glass-surface);">
+                    <div style="font-size:12px; font-weight:800; color:var(--accent);">DETECTADOS EN LA OFERTA / WEB</div>
+                    ${people.slice(0, 4).map(p => `
+                      <div style="font-size:13px; display:flex; justify-content:space-between; gap:6px; align-items:center;">
+                        <span><strong>${esc(p.name)}</strong> · ${esc(p.role || '')}${p.source === 'yc_waas' ? ' (YC)' : (p.source === 'hn_whoishiring' ? ' (HN)' : '')}</span>
+                        ${p.linkedin_url ? `<a href="${esc(p.linkedin_url)}" target="_blank" rel="noopener" class="slide-caption" style="font-size:12px;">Perfil</a>` : ''}
+                      </div>`).join('')}
+                  </div>` : ''}
+                ${inboxes.length ? `<div class="slide-caption" style="font-size:12.5px;"><strong>Buzón público:</strong> ${esc(inboxes[0].address)}</div>` : ''}
+                <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                  ${xray.linkedin_people ? `<a href="${esc(xray.linkedin_people)}" target="_blank" rel="noopener" class="btn-soft" style="flex:1; min-height:38px; font-size:12.5px; text-decoration:none;">LinkedIn (equipo) ${I.svg('externalLink', '', 13)}</a>` : ''}
+                  ${xray.google_xray ? `<a href="${esc(xray.google_xray)}" target="_blank" rel="noopener" class="btn-soft" style="flex:1; min-height:38px; font-size:12.5px; text-decoration:none;">Google X-Ray ${I.svg('externalLink', '', 13)}</a>` : ''}
+                  ${xray.waas_company ? `<a href="${esc(xray.waas_company)}" target="_blank" rel="noopener" class="btn-soft" style="flex:1; min-height:38px; font-size:12.5px; text-decoration:none;">YC Founders ${I.svg('externalLink', '', 13)}</a>` : ''}
+                  ${xray.wellfound_company ? `<a href="${esc(xray.wellfound_company)}" target="_blank" rel="noopener" class="btn-soft" style="flex:1; min-height:38px; font-size:12.5px; text-decoration:none;">Wellfound ${I.svg('externalLink', '', 13)}</a>` : ''}
+                </div>
+                <div style="display:flex; flex-direction:column; gap:6px; padding-top:6px; border-top:1px solid var(--glass-outline);">
+                  <div style="font-size:12.5px; font-weight:700;">Generar email probable (si encontraste su nombre)</div>
+                  <div style="display:flex; gap:6px;">
+                    <input id="permFirstInput" type="text" class="field-input" style="flex:1; min-height:38px; font-size:13px;" value="${esc(state.permFirst)}" placeholder="Nombre" />
+                    <input id="permLastInput" type="text" class="field-input" style="flex:1; min-height:38px; font-size:13px;" value="${esc(state.permLast)}" placeholder="Apellido" />
+                  </div>
+                  <div style="display:flex; gap:6px;">
+                    <input id="permDomainInput" type="text" class="field-input" style="flex:1; min-height:38px; font-size:13px;" value="${esc(state.permDomain)}" placeholder="dominio.com" />
+                    <button id="btnPermutateEmail" type="button" class="btn-soft" style="min-height:38px; padding:6px 12px; font-size:13px;" ${state.permLoading ? 'disabled' : ''}>
+                      ${state.permLoading ? '...' : 'Calcular'}
+                    </button>
+                  </div>
+                  ${state.permResults.length ? state.permResults.slice(0, 3).map((cand, cidx) => `
+                    <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; padding:6px 8px; border-radius:8px; background:var(--glass-surface); font-size:12.5px;">
+                      <span style="min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+                        <strong>${esc(cand.email)}</strong> (${cand.weight_pct}%)${cand.mx_verified ? ' · MX OK' : ''}
+                      </span>
+                      <span style="display:flex; gap:4px; flex-shrink:0;">
+                        <button type="button" class="btn-soft" style="min-height:30px; padding:3px 8px; font-size:11.5px;" data-perm-copy="${cidx}">Copiar</button>
+                        <a href="mailto:${esc(cand.email)}?subject=${subj}&body=${bodyQ}" class="btn-soft" style="min-height:30px; padding:3px 8px; font-size:11.5px; text-decoration:none;">Enviar</a>
+                      </span>
+                    </div>`).join('') : ''}
+                </div>
+                <button id="btnLoadFollowups" type="button" class="btn-soft" style="min-height:38px; font-size:13px;" ${state.followupsLoading ? 'disabled' : ''}>
+                  ${I.svg('mail', '', 14)} ${state.followupsLoading ? 'Preparando...' : 'Ver seguimientos (+3d / +5d / +7d)'}
+                </button>
+                ${(state.followupsOpen && state.followupsList.length) ? `
+                  <div style="display:flex; flex-direction:column; gap:6px;">
+                    ${state.followupsList.map((fu, fidx) => `
+                      <div style="padding:8px 10px; border-radius:10px; background:var(--glass-surface); display:flex; flex-direction:column; gap:4px;">
+                        <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+                          <strong style="font-size:12.5px;">${esc(fu.label)}</strong>
+                          <span style="display:flex; gap:4px;">
+                            <button type="button" class="btn-soft" style="min-height:28px; padding:2px 8px; font-size:11.5px;" data-fu-copy="${fidx}">Copiar</button>
+                            ${fu.mailto_url ? `<a href="${esc(fu.mailto_url)}" class="btn-soft" style="min-height:28px; padding:2px 8px; font-size:11.5px; text-decoration:none;">Correo</a>` : ''}
+                          </span>
+                        </div>
+                        <div class="slide-caption" style="font-size:12px; white-space:pre-line;">${esc(fu.body)}</div>
+                      </div>`).join('')}
+                  </div>` : ''}
+              </div>`;
+          })() : ''}
         </div>
         ${pdfHref ? `
           <a href="${esc(pdfHref)}" target="_blank" download class="btn-link-subtle" style="text-decoration:none;">
@@ -3246,12 +3467,16 @@
           state.filterSpain = false;
           state.filterRemote = false;
           state.filterNewOnly = false;
+          state.filterTriage = '';
         } else if (f === 'es') {
           state.filterSpain = !state.filterSpain;
         } else if (f === 'remote') {
           state.filterRemote = !state.filterRemote;
         } else if (f === 'new3d') {
           state.filterNewOnly = !state.filterNewOnly;
+        } else if (f === 'match' || f === 'needs_review' || f === 'mismatch') {
+          state.filterTriage = (state.filterTriage === f) ? '' : f;
+          if (state.browseMode === 'map') state.browseMode = 'list';
         }
         syncSlide3FilterChips();
         if (state.browseMode === 'map') loadMapOffers();
@@ -3454,6 +3679,24 @@
     }
     const bFav4 = document.getElementById('btnToggleFavSlide4');
     if (bFav4 && state.selectedOffer) bFav4.onclick = () => toggleFavoriteOffer(state.selectedOffer);
+    const bRecalc = document.getElementById('btnRecalcFit');
+    if (bRecalc && state.selectedOffer && state.selectedOffer.key) {
+      bRecalc.onclick = async () => {
+        bRecalc.disabled = true;
+        try {
+          const desc = await api('/api/offers/describe?key=' + encodeURIComponent(state.selectedOffer.key) + '&force=1');
+          if (desc && desc.ok) {
+            state.describeData = desc;
+            if (desc.offer) state.selectedOffer = Object.assign({}, state.selectedOffer, desc.offer);
+            showToast('Encaje recalculado con tu perfil actual');
+          }
+        } catch (e) {
+          showToast('Error recalculando encaje: ' + e.message);
+        } finally {
+          render();
+        }
+      };
+    }
     const bDiscardClosed = document.getElementById('btnDiscardClosedOffer');
     if (bDiscardClosed && state.selectedOffer) {
       bDiscardClosed.onclick = () => {
@@ -3512,6 +3755,30 @@
     });
     const bPitch = document.getElementById('btnGenCopyPitch');
     if (bPitch) bPitch.onclick = () => loadProofOfWorkPitch(true);
+    const bResDm = document.getElementById('btnResolveDm');
+    if (bResDm) bResDm.onclick = resolveOfferDecisionMaker;
+    const pFirstInp = document.getElementById('permFirstInput');
+    if (pFirstInp) pFirstInp.oninput = () => { state.permFirst = pFirstInp.value; };
+    const pLastInp = document.getElementById('permLastInput');
+    if (pLastInp) pLastInp.oninput = () => { state.permLast = pLastInp.value; };
+    const pDomInp = document.getElementById('permDomainInput');
+    if (pDomInp) pDomInp.oninput = () => { state.permDomain = pDomInp.value; };
+    const bPerm = document.getElementById('btnPermutateEmail');
+    if (bPerm) bPerm.onclick = permutateDecisionMakerEmail;
+    document.querySelectorAll('[data-perm-copy]').forEach(btn => {
+      btn.onclick = () => {
+        const cand = state.permResults[Number(btn.getAttribute('data-perm-copy'))];
+        if (cand && cand.email) copyTextClipboard(cand.email, 'Email copiado');
+      };
+    });
+    const bLoadFu = document.getElementById('btnLoadFollowups');
+    if (bLoadFu) bLoadFu.onclick = () => loadOfferFollowups('');
+    document.querySelectorAll('[data-fu-copy]').forEach(btn => {
+      btn.onclick = () => {
+        const fu = state.followupsList[Number(btn.getAttribute('data-fu-copy'))];
+        if (fu && fu.body) copyTextClipboard(fu.body, 'Seguimiento copiado');
+      };
+    });
     const bApplied = document.getElementById('btnConfirmApplied');
     if (bApplied) bApplied.onclick = markApplicationSentAndPrepareInterview;
 

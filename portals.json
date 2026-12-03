@@ -89,15 +89,10 @@
       "id": "freehire",
       "name": "freehire.me (API pública)",
       "type": "api",
-      "url": "https://freehire.me/api/v1/jobs/search?q={query}&limit=100&offset={offset}",
-      "list_key": "data",
+      "adapter": "freehire",
+      "url": "https://freehire.me/api/v1/jobs/search",
       "default_limit": 300,
-      "pagination": {
-        "type": "offset",
-        "start": 0,
-        "step": 100,
-        "max_pages": 3
-      },
+      "page_size": 100,
       "fields": {
         "title": "title",
         "company": "company",

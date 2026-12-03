@@ -1014,6 +1014,76 @@ def add_company_to_campaign(
     return load_campaign(clean_slug, root=base_root) or camp
 
 
+def build_followup_sequence(
+    offer: dict[str, Any],
+    *,
+    recipient_name: str = "",
+    to_email: str = "",
+    language: str = "es",
+    root: Path | None = None,
+) -> dict[str, Any]:
+    """Generate 3 short human-in-the-loop follow-up drafts (+3d, +5d, +7d)."""
+    base_root = Path(root) if root else ROOT
+    master = resume_schema.load_or_build_master_resume(base_root, persist=False)
+    rv = _resume_context_vars(master)
+    company = str((offer or {}).get("company") or "vuestro equipo").strip()
+    role = str((offer or {}).get("title") or "este puesto").strip()
+    is_es = not (language or "es").lower().startswith("en")
+    salute = f"Hola {recipient_name.strip()}," if recipient_name.strip() else (f"Hi {recipient_name.strip()}," if not is_es else "Hola,")
+    if not recipient_name.strip() and is_es:
+        salute = f"Hola equipo de {company},"
+
+    to_addr = str(to_email or "").strip()
+    if is_es:
+        subj = f"Re: {role} en {company}"
+        steps = [
+            {
+                "day_offset": 3,
+                "label": "Día +3 · Aporte de valor",
+                "body": f"{salute}\n\nRetomo brevemente mi mensaje sobre {role}. En mi último proyecto ({rv['project_highlight']}) trabajé justo con {rv['top_skill']}.\n\nSi os sirve, puedo compartir un caso concreto en 10 minutos.\n\nUn saludo,\n{rv['sender_name']}",
+            },
+            {
+                "day_offset": 5,
+                "label": "Día +5 · Pregunta directa",
+                "body": f"{salute}\n\n¿Sigue abierto el proceso de {role} en {company} o hay otra persona en el equipo con quien deba hablar?\n\nGracias,\n{rv['sender_name']}",
+            },
+            {
+                "day_offset": 7,
+                "label": "Día +7 · Cierre elegante",
+                "body": f"{salute}\n\nNo os robo más tiempo esta semana. Si más adelante necesitáis reforzar {role} con perfil de {rv['top_skill']}, encantado de retomarlo.\n\nUn saludo,\n{rv['sender_name']}",
+            },
+        ]
+    else:
+        subj = f"Re: {role} at {company}"
+        steps = [
+            {
+                "day_offset": 3,
+                "label": "Day +3 · Proof of work",
+                "body": f"{salute}\n\nQuick follow-up on {role}. In {rv['project_highlight']} I worked directly with {rv['top_skill']}.\n\nHappy to share a brief walkthrough if useful.\n\nBest,\n{rv['sender_name']}",
+            },
+            {
+                "day_offset": 5,
+                "label": "Day +5 · Direct check",
+                "body": f"{salute}\n\nIs {role} at {company} still open, or is there someone else on the team I should reach out to?\n\nThanks,\n{rv['sender_name']}",
+            },
+            {
+                "day_offset": 7,
+                "label": "Day +7 · Polite close",
+                "body": f"{salute}\n\nI won't crowd your inbox further. If {role} priorities reopen later, I'd be glad to reconnect.\n\nBest,\n{rv['sender_name']}",
+            },
+        ]
+
+    for st in steps:
+        st["subject"] = subj
+        st["mailto_url"] = (
+            f"mailto:{urllib.parse.quote(to_addr, safe='@.+_-')}?subject="
+            + urllib.parse.quote(subj)
+            + "&body="
+            + urllib.parse.quote(st["body"])
+        )
+    return {"ok": True, "company": company, "role": role, "to_email": to_addr, "followups": steps}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="AutoJob Spontaneous Outreach Draft Preview.")
     parser.add_argument("--company", default="Cabify", help="Company name")
