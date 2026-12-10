@@ -111,9 +111,16 @@ class TestAwesomeRemoteAndFdeSpain(unittest.TestCase):
         self.assertEqual(len(ids), len(set(ids)))
         for expected in (
             "fdespain", "realworkfromanywhere-dev", "moaijobs-ai",
-            "pyjobs", "typescriptjobs", "golangprojects", "4dayweek", "swissdevjobs",
+            "pyjobs", "typescriptjobs", "golangprojects", "4dayweek", "swissdevjobs", "embedded-jobs",
         ):
             self.assertIn(expected, ids)
+
+    def test_embedded_jobs_parses_slug_and_company(self):
+        html_b = b'<a href="https://embedded.jobs/job/Software-Engineer-Embedded-with-AVIO-cf74f0">x</a>'
+        rows = pf._fetch_embedded_jobs({"id": "embedded-jobs"}, limit=10, opener=lambda _u: html_b)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["title"], "Software Engineer Embedded")
+        self.assertEqual(rows[0]["company"], "AVIO")
 
 
 if __name__ == "__main__":

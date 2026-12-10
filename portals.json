@@ -679,6 +679,25 @@
       "remote": "always",
       "enabled": false,
       "note": "Opcional para ofertas Web3/Crypto."
+    },
+    {
+      "id": "embedded-jobs",
+      "name": "EmbeddedJobs (Firmware / Robotics)",
+      "type": "api",
+      "adapter": "embedded_jobs",
+      "url": "https://embedded.jobs/jobs",
+      "default_limit": 40,
+      "fields": {
+        "title": "title",
+        "company": "company",
+        "url": "url",
+        "location": "location",
+        "skills": "skills",
+        "description": "description"
+      },
+      "remote": "always",
+      "enabled": true,
+      "note": "Puestos públicos de sistemas embebidos, firmware y robótica."
     }
   ]
 }

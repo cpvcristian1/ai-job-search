@@ -1349,6 +1349,50 @@ def _fetch_fdespain_mcp(portal, query="", limit=60, opener=None):
     return out
 
 
+def _fetch_embedded_jobs(portal, query="", limit=40, opener=None):
+    """Fetch embedded/firmware/robotics roles from public `embedded.jobs/jobs` HTML slugs."""
+    url = str(portal.get("url") or "https://embedded.jobs/jobs").strip()
+    try:
+        raw = _open(url, opener=opener)
+        html_txt = raw.decode("utf-8", "replace")
+    except (urllib.error.URLError, OSError) as exc:
+        raise PortalError(f"{portal.get('id')}: error EmbeddedJobs ({exc})")
+
+    out = []
+    seen_urls = set()
+    for m in re.finditer(r"https://embedded\.jobs/job/([A-Za-z0-9_-]+)", html_txt):
+        slug = m.group(1)
+        job_url = m.group(0)
+        if job_url in seen_urls:
+            continue
+        seen_urls.add(job_url)
+        # Slug format: <Title-Parts>-with-<Company-Parts>-<6hex>
+        core = re.sub(r"-[0-9a-f]{6}$", "", slug, flags=re.IGNORECASE)
+        if "-with-" in core:
+            t_raw, c_raw = core.split("-with-", 1)
+        else:
+            t_raw, c_raw = core, ""
+        title = t_raw.replace("-", " ").strip()
+        company = c_raw.replace("-", " ").strip() or "EmbeddedJobs"
+        if not title:
+            continue
+        out.append({
+            "id": slug[:120],
+            "title": title[:140],
+            "company": company[:80],
+            "url": job_url,
+            "location": "Remote / Embedded",
+            "remote": True,
+            "remote_scope": "other",
+            "posted_date": None,
+            "description": f"{title} at {company} (Embedded / Firmware / Robotics).",
+            "skills": ["Embedded", "Firmware", "C", "C++"],
+        })
+        if len(out) >= limit:
+            break
+    return out
+
+
 def fetch_portal(portal, query="", limit=25, opener=None, runner=None):
     """Return the normalised offers of one portal.
 
@@ -1365,6 +1409,8 @@ def fetch_portal(portal, query="", limit=25, opener=None, runner=None):
         data = _fetch_boe_rss(portal, query, effective_limit, opener=opener)
     elif kind == "fdespain_mcp":
         data = _fetch_fdespain_mcp(portal, query, effective_limit, opener=opener)
+    elif kind == "embedded_jobs":
+        data = _fetch_embedded_jobs(portal, query, effective_limit, opener=opener)
     elif kind == "github_hiring":
         data = _fetch_github_hiring(portal, query, effective_limit, opener=opener)
     elif kind == "github_markdown":
