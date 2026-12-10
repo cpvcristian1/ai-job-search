@@ -1279,43 +1279,49 @@ def _fetch_boe_rss(portal, query="", limit=40, opener=None):
 def _fetch_fdespain_mcp(portal, query="", limit=60, opener=None):
     """Fetch AI/LLM/FDE Spain & LATAM jobs from `fdespain.com/mcp` (public read-only Streamable HTTP)."""
     url = str(portal.get("url") or "https://www.fdespain.com/mcp").strip()
-    tool_name = "search_jobs" if (query or "").strip() else "recent_jobs"
-    args = {"limit": max(1, min(100, int(limit or 60)))}
-    if (query or "").strip():
-        args["query"] = str(query).strip()
-    payload = json.dumps({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": "tools/call",
-        "params": {"name": tool_name, "arguments": args},
-    }).encode("utf-8")
+    lim = max(1, min(100, int(limit or 60)))
 
-    try:
-        if opener is not None:
-            raw = opener(url, payload) if opener.__code__.co_argcount >= 2 else opener(url)
-        else:
-            req = urllib.request.Request(
-                url,
-                data=payload,
-                headers={
-                    "User-Agent": USER_AGENT,
-                    "Content-Type": "application/json",
-                    "Accept": "application/json, text/event-stream",
-                },
-            )
-            with urllib.request.urlopen(req, timeout=DEFAULT_TIMEOUT) as resp:
-                raw = resp.read(2 * 1024 * 1024)
-        doc = json.loads(raw.decode("utf-8", "replace"))
-    except (urllib.error.URLError, OSError, ValueError) as exc:
-        raise PortalError(f"{portal.get('id')}: error FDE Spain MCP ({exc})")
+    def _call_mcp(t_name, t_args):
+        payload = json.dumps({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": t_name, "arguments": t_args},
+        }).encode("utf-8")
+        try:
+            if opener is not None:
+                raw = opener(url, payload) if opener.__code__.co_argcount >= 2 else opener(url)
+            else:
+                req = urllib.request.Request(
+                    url,
+                    data=payload,
+                    headers={
+                        "User-Agent": USER_AGENT,
+                        "Content-Type": "application/json",
+                        "Accept": "application/json, text/event-stream",
+                    },
+                )
+                with urllib.request.urlopen(req, timeout=DEFAULT_TIMEOUT) as resp:
+                    raw = resp.read(2 * 1024 * 1024)
+            doc = json.loads(raw.decode("utf-8", "replace"))
+        except (urllib.error.URLError, OSError, ValueError) as exc:
+            raise PortalError(f"{portal.get('id')}: error FDE Spain MCP ({exc})")
+        content = ((doc.get("result") or {}).get("content") or []) if isinstance(doc, dict) else []
+        inner_text = str(content[0].get("text") or "") if content and isinstance(content[0], dict) else ""
+        try:
+            inner = json.loads(inner_text) if inner_text else {}
+        except ValueError:
+            inner = {}
+        return (inner.get("results") if isinstance(inner, dict) else []) or []
 
-    content = ((doc.get("result") or {}).get("content") or []) if isinstance(doc, dict) else []
-    inner_text = str(content[0].get("text") or "") if content and isinstance(content[0], dict) else ""
-    try:
-        inner = json.loads(inner_text) if inner_text else {}
-    except ValueError:
-        inner = {}
-    rows = inner.get("results") if isinstance(inner, dict) else []
+    q_clean = (query or "").strip()
+    if q_clean:
+        rows = _call_mcp("search_jobs", {"query": q_clean, "limit": lim})
+        if not rows:
+            rows = _call_mcp("recent_jobs", {"limit": lim})
+    else:
+        rows = _call_mcp("recent_jobs", {"limit": lim})
+
     out = []
     for row in rows or []:
         if not isinstance(row, dict):

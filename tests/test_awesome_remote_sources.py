@@ -54,6 +54,19 @@ class TestAwesomeRemoteAndFdeSpain(unittest.TestCase):
         self.assertEqual(rows[0]["remote_scope"], "eu_compatible")
         self.assertIn("fde", rows[0]["skills"])
 
+        # Falls back to recent_jobs when search_jobs returns empty
+        seen_methods = []
+        def fallback_opener(_u, body=None):
+            req_doc = json.loads(body.decode("utf-8"))
+            t = req_doc["params"]["name"]
+            seen_methods.append(t)
+            if t == "search_jobs":
+                return json.dumps({"result": {"content": [{"type": "text", "text": json.dumps({"results": []})}]}}).encode("utf-8")
+            return json.dumps(payload).encode("utf-8")
+        fb_rows = pf._fetch_fdespain_mcp({"id": "fdespain", "url": "https://www.fdespain.com/mcp"}, query="llama.cpp", limit=10, opener=fallback_opener)
+        self.assertEqual(seen_methods, ["search_jobs", "recent_jobs"])
+        self.assertEqual(len(fb_rows), 1)
+
     def test_rss_sanitizes_unescaped_ampersand_and_extracts_company(self):
         xml = """<?xml version="1.0" encoding="UTF-8"?>
         <rss version="2.0"><channel>
