@@ -1380,7 +1380,7 @@ def fetch_portal(portal, query="", limit=25, opener=None, runner=None):
     items = _extract_list(data, portal)
     terms = [t for t in re.split(r"\s+", (query or "").lower()) if len(t) > 1]
     # A source that takes the query itself does not need it applied again.
-    applies_query = kind in ("cli", "hn_whoishiring", "github_hiring", "jobspy") or "{query}" in (portal.get("url") or "")
+    applies_query = kind in ("cli", "hn_whoishiring", "github_hiring", "jobspy", "fdespain_mcp", "freehire") or "{query}" in (portal.get("url") or "")
     offers = []
     source_items = items[:effective_limit] if applies_query else items
     for item in source_items:
