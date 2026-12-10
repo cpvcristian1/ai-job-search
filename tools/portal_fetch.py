@@ -1279,7 +1279,7 @@ def _fetch_boe_rss(portal, query="", limit=40, opener=None):
 def _fetch_fdespain_mcp(portal, query="", limit=60, opener=None):
     """Fetch AI/LLM/FDE Spain & LATAM jobs from `fdespain.com/mcp` (public read-only Streamable HTTP)."""
     url = str(portal.get("url") or "https://www.fdespain.com/mcp").strip()
-    lim = max(1, min(100, int(limit or 60)))
+    lim = max(1, min(50, int(limit or 50)))
 
     def _call_mcp(t_name, t_args):
         payload = json.dumps({

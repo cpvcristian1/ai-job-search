@@ -535,7 +535,7 @@
       "type": "api",
       "adapter": "fdespain_mcp",
       "url": "https://www.fdespain.com/mcp",
-      "default_limit": 80,
+      "default_limit": 50,
       "fields": {
         "title": "title",
         "company": "company",
