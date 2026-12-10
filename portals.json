@@ -528,6 +528,157 @@
       "remote": "never",
       "enabled": true,
       "note": "Convocatorias oficiales BOE Sección II.B (Oposiciones, escalas técnicas y concursos)."
+    },
+    {
+      "id": "fdespain",
+      "name": "FDE Spain (IA / LLM / MLOps)",
+      "type": "api",
+      "adapter": "fdespain_mcp",
+      "url": "https://www.fdespain.com/mcp",
+      "default_limit": 80,
+      "fields": {
+        "title": "title",
+        "company": "company",
+        "url": "url",
+        "location": "location",
+        "posted_date": "posted_date",
+        "skills": "skills",
+        "description": "description"
+      },
+      "remote": "field",
+      "remote_field": "remote",
+      "enabled": true,
+      "note": "Ofertas diarias de IA/LLM/FDE en España vía MCP público sin auth."
+    },
+    {
+      "id": "realworkfromanywhere-dev",
+      "name": "RealWorkFromAnywhere (Software)",
+      "type": "rss",
+      "url": "https://www.realworkfromanywhere.com/remote-software-developer-jobs/rss.xml",
+      "default_limit": 50,
+      "fields": {
+        "title": "title",
+        "company": "company",
+        "url": "link",
+        "posted_date": "pubDate",
+        "description": "description"
+      },
+      "remote": "always",
+      "enabled": true,
+      "note": "Ofertas 100% Anywhere in the World para desarrollo software."
+    },
+    {
+      "id": "moaijobs-ai",
+      "name": "MoAI Jobs (Remote AI/ML)",
+      "type": "rss",
+      "url": "https://www.moaijobs.com/ai-jobs.rss",
+      "default_limit": 60,
+      "fields": {
+        "title": "title",
+        "company": "company",
+        "url": "link",
+        "posted_date": "pubDate",
+        "description": "description"
+      },
+      "remote": "always",
+      "enabled": true
+    },
+    {
+      "id": "pyjobs",
+      "name": "PyJobs (Python)",
+      "type": "rss",
+      "url": "https://www.pyjobs.com/rss",
+      "default_limit": 60,
+      "fields": {
+        "title": "title",
+        "company": "company",
+        "url": "link",
+        "posted_date": "pubDate",
+        "description": "description"
+      },
+      "remote": "location_contains",
+      "enabled": true
+    },
+    {
+      "id": "typescriptjobs",
+      "name": "TypeScriptJobs",
+      "type": "rss",
+      "url": "https://typescriptjobs.net/feed.xml",
+      "default_limit": 50,
+      "fields": {
+        "title": "title",
+        "company": "company",
+        "url": "link",
+        "posted_date": "pubDate",
+        "description": "description"
+      },
+      "remote": "location_contains",
+      "enabled": true
+    },
+    {
+      "id": "golangprojects",
+      "name": "Golangprojects (Go)",
+      "type": "rss",
+      "url": "https://www.golangprojects.com/rss.xml",
+      "default_limit": 40,
+      "fields": {
+        "title": "title",
+        "company": "company",
+        "url": "link",
+        "posted_date": "pubDate",
+        "description": "description"
+      },
+      "remote": "location_contains",
+      "enabled": true
+    },
+    {
+      "id": "4dayweek",
+      "name": "4 Day Week (IT)",
+      "type": "rss",
+      "url": "https://4dayweek.io/feed",
+      "default_limit": 50,
+      "fields": {
+        "title": "title",
+        "company": "company",
+        "url": "link",
+        "posted_date": "pubDate",
+        "description": "description"
+      },
+      "remote": "location_contains",
+      "enabled": true
+    },
+    {
+      "id": "swissdevjobs",
+      "name": "SwissDevJobs (CH / Remote)",
+      "type": "rss",
+      "url": "https://swissdevjobs.ch/rss",
+      "default_limit": 50,
+      "fields": {
+        "title": "title",
+        "company": "company",
+        "url": "link",
+        "posted_date": "pubDate",
+        "description": "description"
+      },
+      "remote": "location_contains",
+      "enabled": true
+    },
+    {
+      "id": "cryptojobslist",
+      "name": "CryptoJobsList (Web3)",
+      "type": "rss",
+      "url": "https://api.cryptojobslist.com/jobs.rss",
+      "default_limit": 40,
+      "fields": {
+        "title": "title",
+        "company": "company",
+        "url": "link",
+        "posted_date": "pubDate",
+        "description": "description"
+      },
+      "remote": "always",
+      "enabled": false,
+      "note": "Opcional para ofertas Web3/Crypto."
     }
   ]
 }

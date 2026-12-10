@@ -482,14 +482,22 @@ def _fetch_json(portal, query, limit, opener=None):
     return combined_items
 
 
+_UNESCAPED_AMP_RE = re.compile(r"&(?!amp;|lt;|gt;|quot;|apos;|#\d+;|#x[0-9a-fA-F]+;)")
+_TITLE_COMPANY_AT_RE = re.compile(r"^(.+?)\s+(?:at|@)\s+([A-Z0-9][A-Za-z0-9&.,'() \-]{1,60})$")
+
+
 def _fetch_rss(portal, query, limit, opener=None):
     url = portal.get("url", "")
     try:
         body = _open(url, opener=opener)
     except (urllib.error.URLError, OSError) as exc:
         raise PortalError(f"{portal.get('id')}: no se pudo leer {url} ({exc})")
+    enc = "iso-8859-1" if b"iso-8859-1" in body[:160].lower() else "utf-8"
+    xml_txt = body.decode(enc, "replace")
+    xml_txt = re.sub(r'encoding=["\']ISO-8859-1["\']', 'encoding="UTF-8"', xml_txt, count=1, flags=re.IGNORECASE)
+    xml_txt = _UNESCAPED_AMP_RE.sub("&amp;", xml_txt)
     try:
-        root = ET.fromstring(body)
+        root = ET.fromstring(xml_txt)
     except ET.ParseError as exc:
         raise PortalError(f"{portal.get('id')}: RSS inválido ({exc})")
     items = []
@@ -498,8 +506,14 @@ def _fetch_rss(portal, query, limit, opener=None):
         for child in item:
             tag = child.tag.split("}")[-1]
             entry[tag] = (child.text or "").strip()
-        # WWR puts the company in <category> and the location in the title
-        # suffix, but the title itself is the clean field.
+        if entry.get("title"):
+            clean_t = html_lib.unescape(entry["title"]).strip()
+            entry["title"] = clean_t
+            if not entry.get("company"):
+                m_tc = _TITLE_COMPANY_AT_RE.match(clean_t)
+                if m_tc:
+                    entry["title"] = m_tc.group(1).strip()
+                    entry["company"] = m_tc.group(2).strip()
         items.append(entry)
         if len(items) >= limit:
             break
@@ -1262,6 +1276,73 @@ def _fetch_boe_rss(portal, query="", limit=40, opener=None):
     return out
 
 
+def _fetch_fdespain_mcp(portal, query="", limit=60, opener=None):
+    """Fetch AI/LLM/FDE Spain & LATAM jobs from `fdespain.com/mcp` (public read-only Streamable HTTP)."""
+    url = str(portal.get("url") or "https://www.fdespain.com/mcp").strip()
+    tool_name = "search_jobs" if (query or "").strip() else "recent_jobs"
+    args = {"limit": max(1, min(100, int(limit or 60)))}
+    if (query or "").strip():
+        args["query"] = str(query).strip()
+    payload = json.dumps({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {"name": tool_name, "arguments": args},
+    }).encode("utf-8")
+
+    try:
+        if opener is not None:
+            raw = opener(url, payload) if opener.__code__.co_argcount >= 2 else opener(url)
+        else:
+            req = urllib.request.Request(
+                url,
+                data=payload,
+                headers={
+                    "User-Agent": USER_AGENT,
+                    "Content-Type": "application/json",
+                    "Accept": "application/json, text/event-stream",
+                },
+            )
+            with urllib.request.urlopen(req, timeout=DEFAULT_TIMEOUT) as resp:
+                raw = resp.read(2 * 1024 * 1024)
+        doc = json.loads(raw.decode("utf-8", "replace"))
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        raise PortalError(f"{portal.get('id')}: error FDE Spain MCP ({exc})")
+
+    content = ((doc.get("result") or {}).get("content") or []) if isinstance(doc, dict) else []
+    inner_text = str(content[0].get("text") or "") if content and isinstance(content[0], dict) else ""
+    try:
+        inner = json.loads(inner_text) if inner_text else {}
+    except ValueError:
+        inner = {}
+    rows = inner.get("results") if isinstance(inner, dict) else []
+    out = []
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        countries = [str(c).upper() for c in (row.get("countries") or [])]
+        work_mode = str(row.get("work_mode") or "").lower()
+        is_rem = work_mode == "remote"
+        loc = str(row.get("where") or ", ".join(row.get("cities") or []) or "España").strip()
+        out.append({
+            "id": str(row.get("id") or "")[:120],
+            "title": str(row.get("title") or "").strip(),
+            "company": str(row.get("company") or row.get("company_name") or "").strip() or None,
+            "url": str(row.get("url_original") or row.get("url") or "").strip(),
+            "location": loc,
+            "remote": is_rem,
+            "remote_scope": "eu_compatible" if ("ES" in countries or "spain" in loc.lower() or "madrid" in loc.lower() or "barcelona" in loc.lower()) else "other",
+            "posted_date": normalize_date(row.get("published_at") or row.get("posted_at")),
+            "description": str(row.get("summary") or "")[:2000],
+            "skills": [str(c) for c in (row.get("categories") or []) if c],
+            "salary": row.get("salary"),
+            "seniority": row.get("seniority"),
+        })
+        if len(out) >= limit:
+            break
+    return out
+
+
 def fetch_portal(portal, query="", limit=25, opener=None, runner=None):
     """Return the normalised offers of one portal.
 
@@ -1276,6 +1357,8 @@ def fetch_portal(portal, query="", limit=25, opener=None, runner=None):
         data = _fetch_freehire(portal, query, effective_limit, opener=opener)
     elif kind == "boe_rss":
         data = _fetch_boe_rss(portal, query, effective_limit, opener=opener)
+    elif kind == "fdespain_mcp":
+        data = _fetch_fdespain_mcp(portal, query, effective_limit, opener=opener)
     elif kind == "github_hiring":
         data = _fetch_github_hiring(portal, query, effective_limit, opener=opener)
     elif kind == "github_markdown":

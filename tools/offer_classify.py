@@ -400,6 +400,29 @@ def evaluate_geo_eligibility(offer: dict[str, Any], description: str = "") -> st
     return "unknown"
 
 
+_SCAM_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\b(?:check\s+deposit|mobile\s+check|equipment\s+(?:vendor|reimbursement)|reembolso\s+de\s+equipo|upfront\s+fee|training\s+fee|pay\s+for\s+equipment)\b", re.IGNORECASE),
+     "Posible estafa: pago previo o reembolso de equipo"),
+    (re.compile(r"\b(?:seed\s+phrase|private\s+key|wallet\s+connect|connect\s+your\s+wallet|frase\s+semilla)\b", re.IGNORECASE),
+     "Posible estafa: petición de wallet/frase semilla"),
+    (re.compile(r"\b(?:interview|apply|contact)\s+(?:exclusively|only)\s+(?:via|on|through)\s+(?:telegram|whatsapp|signal)\b", re.IGNORECASE),
+     "Posible estafa: entrevista solo por Telegram/WhatsApp"),
+)
+
+
+def detect_scam_signals(offer: dict[str, Any], description: str = "") -> list[str]:
+    """Detect common remote-job scam red flags (equipment checks, crypto wallets, chat-only recruiters)."""
+    blob = " ".join([
+        str(offer.get("title") or ""),
+        str(description or offer.get("description") or "")[:2000],
+    ])
+    hits: list[str] = []
+    for rx, label in _SCAM_RULES:
+        if rx.search(blob) and label not in hits:
+            hits.append(label)
+    return hits[:3]
+
+
 def evaluate_triage(
     offer: dict[str, Any],
     description: str = "",
@@ -411,18 +434,21 @@ def evaluate_triage(
     geo_elig = evaluate_geo_eligibility(offer, description=description)
     score = unified_match_pct if unified_match_pct is not None else offer.get("unified_match_pct")
     db_list = dealbreakers if dealbreakers is not None else (offer.get("dealbreaker_violations") or [])
+    scams = detect_scam_signals(offer, description=description)
     desc = str(description or offer.get("description") or "").strip()
     reasons: list[str] = []
 
+    if scams:
+        return {"geo_eligibility": geo_elig, "triage_bucket": "mismatch", "triage_reasons": scams, "scam_signals": scams}
     if db_list:
         reasons.append(str(db_list[0]))
-        return {"geo_eligibility": geo_elig, "triage_bucket": "mismatch", "triage_reasons": reasons}
+        return {"geo_eligibility": geo_elig, "triage_bucket": "mismatch", "triage_reasons": reasons, "scam_signals": []}
     if geo_elig == "ineligible":
         reasons.append("Restricción geográfica incompatible")
-        return {"geo_eligibility": geo_elig, "triage_bucket": "mismatch", "triage_reasons": reasons}
+        return {"geo_eligibility": geo_elig, "triage_bucket": "mismatch", "triage_reasons": reasons, "scam_signals": []}
     if score is not None and float(score) < 42:
         reasons.append(f"Encaje bajo ({int(round(float(score)))}%)")
-        return {"geo_eligibility": geo_elig, "triage_bucket": "mismatch", "triage_reasons": reasons}
+        return {"geo_eligibility": geo_elig, "triage_bucket": "mismatch", "triage_reasons": reasons, "scam_signals": []}
 
     # Never reject solely for missing salary; surface unknowns in needs_review
     if geo_elig == "unknown":
@@ -435,10 +461,10 @@ def evaluate_triage(
         reasons.append(f"Encaje intermedio ({int(round(float(score)))}%)")
 
     if reasons:
-        return {"geo_eligibility": geo_elig, "triage_bucket": "needs_review", "triage_reasons": reasons[:3]}
+        return {"geo_eligibility": geo_elig, "triage_bucket": "needs_review", "triage_reasons": reasons[:3], "scam_signals": []}
 
     reasons.append("Elegible y alineada con el perfil")
-    return {"geo_eligibility": geo_elig, "triage_bucket": "match", "triage_reasons": reasons}
+    return {"geo_eligibility": geo_elig, "triage_bucket": "match", "triage_reasons": reasons, "scam_signals": []}
 
 
 def classify_offer(offer: dict[str, Any], description: str = "") -> dict[str, Any]:

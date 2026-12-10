@@ -2252,6 +2252,7 @@
               ${sSal ? `<span class="chip chip--ok">${esc(sSal)}</span>` : ''}
               ${o.is_direct_ats ? `<span class="chip chip--ok">${I.svg('shieldCheck', '', 14)} Web directa</span>` : ''}
               ${o.ghost_reason ? `<span class="pill-badge pill-badge--warn">${esc(o.ghost_reason)}</span>` : ''}
+              ${(o.scam_signals && o.scam_signals.length) ? `<span class="pill-badge pill-badge--warn" style="border-color:var(--err); color:var(--err);">${esc(o.scam_signals[0])}</span>` : ''}
               ${(o.dealbreaker_violations && o.dealbreaker_violations.length) ? `<span class="pill-badge pill-badge--warn">${esc(o.dealbreaker_violations[0])}</span>` : ''}
             </div>
             ${preview ? `<p class="slide-caption" style="margin:0; font-size:13.5px; line-height:1.45;">${esc(preview.length > 150 ? preview.slice(0, 149) + '…' : preview)}</p>` : ''}
@@ -2384,6 +2385,7 @@
             ${dateLabel ? `<span class="chip">${esc(dateLabel.slice(0, 10))}</span>` : ''}
             ${off.is_recruiter ? `<span class="pill-badge pill-badge--warn">Intermediario</span>` : ''}
             ${off.ghost_reason ? `<span class="pill-badge pill-badge--warn">${esc(off.ghost_reason)}</span>` : ''}
+            ${(off.scam_signals && off.scam_signals.length) ? `<span class="pill-badge pill-badge--warn" style="border-color:var(--err); color:var(--err);">${esc(off.scam_signals[0])}</span>` : ''}
           </div>
           ${highlights.length ? `
             <ul style="margin:0; padding-left:18px; display:flex; flex-direction:column; gap:4px; font-size:13.5px; color:var(--text-muted);">
@@ -3085,6 +3087,7 @@
               ${sSal ? `<span class="chip chip--ok">${esc(sSal)}</span>` : ''}
               ${o.is_recruiter ? `<span class="pill-badge pill-badge--warn">Intermediario</span>` : ''}
               ${o.ghost_reason ? `<span class="pill-badge pill-badge--warn">${esc(o.ghost_reason)}</span>` : ''}
+              ${(o.scam_signals && o.scam_signals.length) ? `<span class="pill-badge pill-badge--warn" style="border-color:var(--err); color:var(--err);">${esc(o.scam_signals[0])}</span>` : ''}
               ${(o.dealbreaker_violations && o.dealbreaker_violations.length) ? `<span class="pill-badge pill-badge--warn">${esc(o.dealbreaker_violations[0])}</span>` : ''}
             </div>` : ''}
           <button class="btn-primary" style="min-height:44px; font-size:14px;" data-sheet-idx="${idx}">

@@ -1271,7 +1271,7 @@ def _read_offers_locked(path=None):
     today_date = date.today()
     try:
         st = os.stat(path)
-        cache_key = ("v5-24h", today_date.isoformat(), os.path.abspath(path), st.st_mtime_ns, st.st_size, res_digest, rules_digest, fb_digest)
+        cache_key = ("v6-scam", today_date.isoformat(), os.path.abspath(path), st.st_mtime_ns, st.st_size, res_digest, rules_digest, fb_digest)
         if _OFFERS_CACHE["key"] == cache_key and _OFFERS_CACHE["offers"] is not None:
             return _OFFERS_CACHE["offers"]
         if is_default_path and os.path.isfile(_OFFERS_DISK_CACHE):
@@ -1469,10 +1469,12 @@ def _read_offers_locked(path=None):
             item["geo_eligibility"] = tr["geo_eligibility"]
             item["triage_bucket"] = tr["triage_bucket"]
             item["triage_reasons"] = tr["triage_reasons"]
+            item["scam_signals"] = tr.get("scam_signals") or []
         except Exception:
             item["geo_eligibility"] = "unknown"
             item["triage_bucket"] = "needs_review"
             item["triage_reasons"] = []
+            item["scam_signals"] = []
         offers.append(item)
 
     def sort_key(o):
