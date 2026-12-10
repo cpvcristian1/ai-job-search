@@ -698,6 +698,26 @@
       "remote": "always",
       "enabled": true,
       "note": "Puestos públicos de sistemas embebidos, firmware y robótica."
+    },
+    {
+      "id": "freelancer-gigs",
+      "name": "Freelancer.com (Proyectos)",
+      "type": "api",
+      "adapter": "freelancer_api",
+      "url": "https://www.freelancer.com/api/projects/0.1/projects/active/",
+      "default_limit": 30,
+      "fields": {
+        "title": "title",
+        "company": "company",
+        "url": "url",
+        "location": "location",
+        "posted_date": "posted_date",
+        "skills": "skills",
+        "description": "description"
+      },
+      "remote": "always",
+      "enabled": true,
+      "note": "Proyectos freelance activos con presupuesto y skills vía API pública."
     }
   ]
 }

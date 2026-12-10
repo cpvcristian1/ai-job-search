@@ -177,6 +177,59 @@ def parse_dream_companies(raw: Any) -> list[str]:
     return out
 
 
+def select_first5_fast_alerts(
+    offers: list[dict[str, Any]],
+    *,
+    limit: int = 5,
+    root: Path | None = None,
+) -> list[dict[str, Any]]:
+    """Select top fresh (<24h) direct roles & freelance gigs with pre-built 1-tap drafts."""
+    try:
+        import outreach_composer
+    except ImportError:  # pragma: no cover
+        from tools import outreach_composer
+
+    candidates: list[dict[str, Any]] = []
+    for o in offers or []:
+        if not isinstance(o, dict):
+            continue
+        is_fresh = bool(o.get("is_new_24h")) or (o.get("age_days") is not None and int(o.get("age_days")) <= 1)
+        if not is_fresh:
+            continue
+        opp_type = str(o.get("opportunity_type") or "direct_role")
+        is_direct = bool(o.get("is_direct_ats")) or opp_type == "freelance_gig"
+        if not is_direct and str(o.get("triage_bucket") or "") != "match":
+            continue
+        candidates.append(o)
+
+    candidates.sort(
+        key=lambda x: (
+            1 if x.get("opportunity_type") == "freelance_gig" or x.get("is_direct_ats") else 0,
+            float(x.get("unified_match_pct") or 0.0),
+        ),
+        reverse=True,
+    )
+    out: list[dict[str, Any]] = []
+    for o in candidates[:max(1, int(limit or 5))]:
+        opp_type = str(o.get("opportunity_type") or "direct_role")
+        if opp_type == "freelance_gig":
+            draft = outreach_composer.build_freelance_proposal(o, root=root).get("proposal", "")
+        else:
+            draft = outreach_composer.build_proof_of_work_pitch(o, root=root).get("pitch", "")
+        out.append({
+            "key": o.get("key"),
+            "title": o.get("title"),
+            "company": o.get("company"),
+            "url": o.get("url"),
+            "portal": o.get("portal"),
+            "opportunity_type": opp_type,
+            "budget": o.get("budget"),
+            "unified_match_pct": o.get("unified_match_pct"),
+            "draft": draft,
+        })
+    return out
+
+
 def notify_sync_highlights(
     root: Path | str,
     new_offers: list[dict[str, Any]],

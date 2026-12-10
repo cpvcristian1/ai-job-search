@@ -289,7 +289,7 @@ def normalize_job(job, portal):
         "salary", "workplace", "seniority", "years", "ats", "regions",
         "direct_emails", "hn_author", "author_role_hint", "hn_url",
         "apply_instruction", "equity_mentioned", "timezone_restrictions",
-        "location_restrictions", "remote_scope",
+        "location_restrictions", "remote_scope", "opportunity_type", "budget",
     ):
         if job.get(extra_key) is not None:
             out[extra_key] = job.get(extra_key)
@@ -1393,6 +1393,60 @@ def _fetch_embedded_jobs(portal, query="", limit=40, opener=None):
     return out
 
 
+def _fetch_freelancer_gigs(portal, query="", limit=30, opener=None):
+    """Fetch active freelance projects from Freelancer.com public API (no auth required)."""
+    base_url = str(portal.get("url") or "https://www.freelancer.com/api/projects/0.1/projects/active/").strip()
+    lim = max(1, min(50, int(limit or 30)))
+    params = {"limit": str(lim), "compact": "true", "job_details": "true"}
+    if (query or "").strip():
+        params["query"] = str(query).strip()
+    sep = "&" if "?" in base_url else "?"
+    url = f"{base_url}{sep}{urllib.parse.urlencode(params)}"
+    try:
+        raw = _open(url, opener=opener)
+        doc = json.loads(raw.decode("utf-8", "replace"))
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        raise PortalError(f"{portal.get('id')}: error Freelancer API ({exc})")
+
+    projs = ((doc.get("result") or {}).get("projects") or []) if isinstance(doc, dict) else []
+    out = []
+    for p in projs:
+        if not isinstance(p, dict):
+            continue
+        title = str(p.get("title") or "").strip()
+        seo = str(p.get("seo_url") or "").strip().lstrip("/")
+        if not title or not seo:
+            continue
+        b = p.get("budget") or {}
+        cur = (p.get("currency") or {}).get("code") or "USD"
+        b_type = "hourly" if str(p.get("type") or "").lower() == "hourly" else "fixed"
+        ts = p.get("time_submitted")
+        posted = None
+        if isinstance(ts, (int, float)) and ts > 0:
+            try:
+                posted = datetime.fromtimestamp(int(ts), tz=timezone.utc).date().isoformat()
+            except (OverflowError, OSError, ValueError):
+                posted = None
+        skills = [str(j.get("name")).strip() for j in (p.get("jobs") or []) if isinstance(j, dict) and j.get("name")]
+        out.append({
+            "id": str(p.get("id") or seo)[:120],
+            "title": title[:140],
+            "company": "Cliente Freelancer",
+            "url": f"https://www.freelancer.com/projects/{seo}",
+            "location": "Remote (Freelance)",
+            "remote": True,
+            "remote_scope": "global",
+            "opportunity_type": "freelance_gig",
+            "budget": {"type": b_type, "min": b.get("minimum"), "max": b.get("maximum"), "currency": str(cur).upper()},
+            "posted_date": posted,
+            "description": str(p.get("preview_description") or title)[:1800],
+            "skills": skills[:8],
+        })
+        if len(out) >= lim:
+            break
+    return out
+
+
 def fetch_portal(portal, query="", limit=25, opener=None, runner=None):
     """Return the normalised offers of one portal.
 
@@ -1411,6 +1465,8 @@ def fetch_portal(portal, query="", limit=25, opener=None, runner=None):
         data = _fetch_fdespain_mcp(portal, query, effective_limit, opener=opener)
     elif kind == "embedded_jobs":
         data = _fetch_embedded_jobs(portal, query, effective_limit, opener=opener)
+    elif kind == "freelancer_api":
+        data = _fetch_freelancer_gigs(portal, query, effective_limit, opener=opener)
     elif kind == "github_hiring":
         data = _fetch_github_hiring(portal, query, effective_limit, opener=opener)
     elif kind == "github_markdown":
@@ -1432,7 +1488,7 @@ def fetch_portal(portal, query="", limit=25, opener=None, runner=None):
     items = _extract_list(data, portal)
     terms = [t for t in re.split(r"\s+", (query or "").lower()) if len(t) > 1]
     # A source that takes the query itself does not need it applied again.
-    applies_query = kind in ("cli", "hn_whoishiring", "github_hiring", "jobspy", "fdespain_mcp", "freehire") or "{query}" in (portal.get("url") or "")
+    applies_query = kind in ("cli", "hn_whoishiring", "github_hiring", "jobspy", "fdespain_mcp", "freehire", "freelancer_api") or "{query}" in (portal.get("url") or "")
     offers = []
     source_items = items[:effective_limit] if applies_query else items
     for item in source_items:

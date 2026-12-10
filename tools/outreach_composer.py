@@ -1084,6 +1084,57 @@ def build_followup_sequence(
     return {"ok": True, "company": company, "role": role, "to_email": to_addr, "followups": steps}
 
 
+def build_freelance_proposal(
+    offer: dict[str, Any],
+    *,
+    language: str = "es",
+    root: Path | None = None,
+) -> dict[str, Any]:
+    """Generate a concise 1-tap freelance/Upwork-style bid tailored to client scope & budget."""
+    base_root = Path(root) if root else ROOT
+    master = resume_schema.load_or_build_master_resume(base_root, persist=False)
+    rv = _resume_context_vars(master)
+    title = str((offer or {}).get("title") or "este proyecto").strip()
+    skills = [str(s).strip() for s in ((offer or {}).get("skills") or []) if str(s).strip()]
+    top_sk = ", ".join(skills[:3]) if skills else rv["top_skill"]
+    budget = (offer or {}).get("budget") or {}
+    b_str = ""
+    if isinstance(budget, dict) and (budget.get("min") or budget.get("max")):
+        cur = str(budget.get("currency") or "USD").upper()
+        b_min = budget.get("min") or budget.get("max")
+        b_max = budget.get("max") or budget.get("min")
+        unit = "/h" if budget.get("type") == "hourly" else ""
+        b_str = f"{b_min}-{b_max} {cur}{unit}"
+    is_es = not (language or "es").lower().startswith("en")
+    if is_es:
+        proposal = (
+            f"Hola,\n\n"
+            f"He revisado el alcance de \"{title}\" y encaja directo con mi experiencia en {top_sk}.\n\n"
+            f"En un proyecto reciente ({rv['project_highlight']}) resolví un reto similar con foco en entrega rápida y código mantenible.\n\n"
+            f"Propuesta inicial: primer hito funcional en 48-72h"
+            + (f" dentro de vuestro rango ({b_str})" if b_str else "")
+            + ".\n¿Hacemos una llamada breve de 15 min hoy para alinear requisitos y arrancar?\n\n"
+            f"Un saludo,\n{rv['sender_name']}"
+        )
+    else:
+        proposal = (
+            f"Hi,\n\n"
+            f"I read your brief for \"{title}\" and have direct production experience with {top_sk}.\n\n"
+            f"Most recently in {rv['project_highlight']}, I delivered a similar scope with fast iteration and clean handoff.\n\n"
+            f"Plan: working first milestone in 48-72h"
+            + (f" within your {b_str} budget" if b_str else "")
+            + ".\nOpen to a quick 15-min call today to align on specs and kick off?\n\n"
+            f"Best,\n{rv['sender_name']}"
+        )
+    return {
+        "ok": True,
+        "title": title,
+        "skills_used": skills[:4],
+        "budget_label": b_str,
+        "proposal": proposal,
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="AutoJob Spontaneous Outreach Draft Preview.")
     parser.add_argument("--company", default="Cabify", help="Company name")

@@ -1271,7 +1271,7 @@ def _read_offers_locked(path=None):
     today_date = date.today()
     try:
         st = os.stat(path)
-        cache_key = ("v6-scam", today_date.isoformat(), os.path.abspath(path), st.st_mtime_ns, st.st_size, res_digest, rules_digest, fb_digest)
+        cache_key = ("v7-gighunter", today_date.isoformat(), os.path.abspath(path), st.st_mtime_ns, st.st_size, res_digest, rules_digest, fb_digest)
         if _OFFERS_CACHE["key"] == cache_key and _OFFERS_CACHE["offers"] is not None:
             return _OFFERS_CACHE["offers"]
         if is_default_path and os.path.isfile(_OFFERS_DISK_CACHE):
@@ -1350,6 +1350,8 @@ def _read_offers_locked(path=None):
             "rank_verdict": e.get("rank_verdict"),
             "skills": raw_skills,
             "salary": e.get("salary"),
+            "budget": e.get("budget"),
+            "opportunity_type": e.get("opportunity_type"),
             "seniority": e.get("seniority"),
             "workplace": e.get("workplace"),
             "regions": e.get("regions"),
@@ -1470,11 +1472,15 @@ def _read_offers_locked(path=None):
             item["triage_bucket"] = tr["triage_bucket"]
             item["triage_reasons"] = tr["triage_reasons"]
             item["scam_signals"] = tr.get("scam_signals") or []
+            if not item.get("opportunity_type"):
+                item["opportunity_type"] = offer_classify.classify_opportunity_type(item, desc_text)
         except Exception:
             item["geo_eligibility"] = "unknown"
             item["triage_bucket"] = "needs_review"
             item["triage_reasons"] = []
             item["scam_signals"] = []
+            if not item.get("opportunity_type"):
+                item["opportunity_type"] = "direct_role"
         offers.append(item)
 
     def sort_key(o):
@@ -1835,6 +1841,7 @@ class Handler(BaseHTTPRequestHandler):
             new_only_f = (qs.get("new_only", [""])[0] or "").strip().lower() in ("1", "true", "yes")
             new_24h_f = (qs.get("new_24h", [""])[0] or "").strip().lower() in ("1", "true", "yes")
             triage_f = (qs.get("triage", [""])[0] or "").strip().lower()
+            opp_type_f = (qs.get("opp_type", [""])[0] or "").strip().lower()
             try:
                 new_days_f = max(1, int(qs.get("new_days", ["3"])[0] or "3"))
             except ValueError:
@@ -1847,12 +1854,14 @@ class Handler(BaseHTTPRequestHandler):
                 by_portal_counts[p_name] = by_portal_counts.get(p_name, 0) + 1
                 if o.get("is_new_3d"):
                     new_count_3d += 1
-            if q or exclude_terms or portal_f or sen_f or wp_f or rem_f or spain_f or dir_f or hide_rec_f or hide_gh_f or hide_db_f or new_only_f or new_24h_f or triage_f:
+            if q or exclude_terms or portal_f or sen_f or wp_f or rem_f or spain_f or dir_f or hide_rec_f or hide_gh_f or hide_db_f or new_only_f or new_24h_f or triage_f or opp_type_f:
                 out_f = []
                 for o in offers:
                     if new_24h_f and not o.get("is_new_24h"):
                         continue
                     if triage_f and str(o.get("triage_bucket") or "needs_review").lower() != triage_f:
+                        continue
+                    if opp_type_f and str(o.get("opportunity_type") or "direct_role").lower() != opp_type_f:
                         continue
                     if new_only_f:
                         is_recent = bool(o.get("is_new_3d")) if new_days_f == 3 else _new_offer_window(o, today_f, max_days=new_days_f)[0]
@@ -2216,6 +2225,15 @@ class Handler(BaseHTTPRequestHandler):
             st = portal_sync.read_sync_status(Path(ROOT), settings=read_settings())
             st["running"] = _SYNC_RUNNING
             self._json(st)
+        elif path == "/api/alerts/first5":
+            import notifications as _notif
+            offers = read_offers() or []
+            try:
+                lim = max(1, min(15, int(qs.get("limit", ["5"])[0] or "5")))
+            except ValueError:
+                lim = 5
+            alerts = _notif.select_first5_fast_alerts(offers, limit=lim, root=Path(ROOT))
+            self._json({"ok": True, "count": len(alerts), "alerts": alerts})
         elif path == "/api/portals/doctor":
             st = portal_sync.read_sync_status(Path(ROOT), settings=read_settings())
             reg = portal_list(ROOT).get("portals", [])
@@ -3412,6 +3430,15 @@ class Handler(BaseHTTPRequestHandler):
                 offer_in,
                 recipient_name=str(body.get("recipient_name") or ""),
                 to_email=str(body.get("to_email") or ""),
+                language=str(body.get("language") or "es"),
+                root=Path(ROOT),
+            )
+            self._json(res)
+        elif path == "/api/outreach/freelance-proposal":
+            body = self._body()
+            offer_in = body.get("offer") if isinstance(body.get("offer"), dict) else {}
+            res = outreach_composer.build_freelance_proposal(
+                offer_in,
                 language=str(body.get("language") or "es"),
                 root=Path(ROOT),
             )

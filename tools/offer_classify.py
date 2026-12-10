@@ -467,6 +467,34 @@ def evaluate_triage(
     return {"geo_eligibility": geo_elig, "triage_bucket": "match", "triage_reasons": reasons, "scam_signals": []}
 
 
+_FREELANCE_GIG_RE = re.compile(
+    r"\b(?:freelance|upwork|fixed[- ]price|hourly\s+rate|presupuesto\s+cerrado|por\s+hora|"
+    r"independent\s+contractor|b2b\s+contract|project[- ]based|gig)\b",
+    re.IGNORECASE,
+)
+
+
+def classify_opportunity_type(offer: dict[str, Any], description: str = "") -> str:
+    """Classify an offer as `freelance_gig` or `direct_role`."""
+    explicit = str((offer or {}).get("opportunity_type") or "").strip().lower()
+    if explicit in ("freelance_gig", "direct_role"):
+        return explicit
+    portal = str((offer or {}).get("portal") or "").strip().lower()
+    if portal in ("freelancer-gigs", "upwork-alerts"):
+        return "freelance_gig"
+    url = str((offer or {}).get("url") or "").lower()
+    if "freelancer.com/projects/" in url or "upwork.com/" in url:
+        return "freelance_gig"
+    blob = " ".join([
+        str((offer or {}).get("title") or ""),
+        str((offer or {}).get("workplace") or ""),
+        str(description or (offer or {}).get("description") or "")[:900],
+    ])
+    if _FREELANCE_GIG_RE.search(blob):
+        return "freelance_gig"
+    return "direct_role"
+
+
 def classify_offer(offer: dict[str, Any], description: str = "") -> dict[str, Any]:
     """Classify an offer dictionary deterministically (0 LLM tokens)."""
     title = str(offer.get("title") or "")
@@ -488,6 +516,7 @@ def classify_offer(offer: dict[str, Any], description: str = "") -> dict[str, An
 
     return {
         "classifier_version": CLASSIFIER_VERSION,
+        "opportunity_type": classify_opportunity_type(offer, desc),
         "workplace": workplace,
         "seniority": seniority,
         "regions": regions,

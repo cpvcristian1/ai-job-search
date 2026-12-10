@@ -50,6 +50,7 @@
     filterNewOnly: false,
     filterNew24h: false,
     filterTriage: '',
+    filterOppType: '',
     newOffersCount3d: 0,
     hideNoise: false,
     searchQuery: '',
@@ -544,6 +545,7 @@
     if (state.filterNewOnly) params.set('new_only', '1');
     if (state.filterNew24h) params.set('new_24h', '1');
     if (state.filterTriage) params.set('triage', state.filterTriage);
+    if (state.filterOppType) params.set('opp_type', state.filterOppType);
     if (state.hideNoise) {
       params.set('hide_recruiters', '1');
       params.set('hide_ghosts', '1');
@@ -578,12 +580,13 @@
   }
 
   function isFilterChipActive(id) {
-    if (id === 'all') return !state.filterSpain && !state.filterRemote && !state.filterNewOnly && !state.filterNew24h && !state.filterTriage;
+    if (id === 'all') return !state.filterSpain && !state.filterRemote && !state.filterNewOnly && !state.filterNew24h && !state.filterTriage && !state.filterOppType;
     if (id === 'es') return Boolean(state.filterSpain);
     if (id === 'remote') return Boolean(state.filterRemote);
     if (id === 'new3d') return Boolean(state.filterNewOnly);
     if (id === 'new24h') return Boolean(state.filterNew24h);
     if (id === 'match' || id === 'needs_review' || id === 'mismatch') return state.filterTriage === id;
+    if (id === 'direct_role' || id === 'freelance_gig') return state.filterOppType === id;
     return false;
   }
 
@@ -715,6 +718,7 @@
     if (state.filterNewOnly) params.set('new_only', '1');
     if (state.filterNew24h) params.set('new_24h', '1');
     if (state.filterTriage) params.set('triage', state.filterTriage);
+    if (state.filterOppType) params.set('opp_type', state.filterOppType);
     if (state.hideNoise) {
       params.set('hide_recruiters', '1');
       params.set('hide_ghosts', '1');
@@ -1172,16 +1176,20 @@
     state.pitchLoading = true;
     render();
     try {
-      const res = await api('/api/outreach/pitch', {
+      const endpoint = (state.selectedOffer && state.selectedOffer.opportunity_type === 'freelance_gig')
+        ? '/api/outreach/freelance-proposal'
+        : '/api/outreach/pitch';
+      const res = await api(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ offer: state.selectedOffer, language: 'es', tone: state.pitchTone, use_ai: false }),
       });
-      if (res && res.pitch) {
-        state.pitchText = res.pitch;
+      const generated = (res && (res.pitch || res.proposal)) || '';
+      if (generated) {
+        state.pitchText = generated;
         if (copyToClipboard && navigator.clipboard && navigator.clipboard.writeText) {
           try {
-            await navigator.clipboard.writeText(res.pitch);
+            await navigator.clipboard.writeText(generated);
             showToast('Mensaje corto copiado');
           } catch (_) {
             showToast('Mensaje generado');
@@ -2141,6 +2149,8 @@
           { id: 'match', label: 'Match' },
           { id: 'needs_review', label: 'Revisar' },
           { id: 'mismatch', label: 'Descartar' },
+          { id: 'direct_role', label: 'DirectRoles' },
+          { id: 'freelance_gig', label: 'Freelance' },
         ].map(f => `
           <button class="chip ${isFilterChipActive(f.id) ? 'chip--active' : ''}" data-filter="${f.id}" aria-pressed="${isFilterChipActive(f.id) ? 'true' : 'false'}">${f.label}</button>
         `).join('')}
@@ -2251,6 +2261,7 @@
               <span class="chip">${I.svg('mapPin', '', 14)} ${esc(o.hiring_jurisdiction || o.location || 'Remoto / España')}</span>
               ${sSal ? `<span class="chip chip--ok">${esc(sSal)}</span>` : ''}
               ${o.is_direct_ats ? `<span class="chip chip--ok">${I.svg('shieldCheck', '', 14)} Web directa</span>` : ''}
+              ${o.opportunity_type === 'freelance_gig' ? `<span class="pill-badge pill-badge--accent">Freelance${(o.budget && (o.budget.min || o.budget.max)) ? ` · ${esc(String(o.budget.min || o.budget.max))}-${esc(String(o.budget.max || o.budget.min))} ${esc(o.budget.currency || 'USD')}` : ''}</span>` : ''}
               ${o.ghost_reason ? `<span class="pill-badge pill-badge--warn">${esc(o.ghost_reason)}</span>` : ''}
               ${(o.scam_signals && o.scam_signals.length) ? `<span class="pill-badge pill-badge--warn" style="border-color:var(--err); color:var(--err);">${esc(o.scam_signals[0])}</span>` : ''}
               ${(o.dealbreaker_violations && o.dealbreaker_violations.length) ? `<span class="pill-badge pill-badge--warn">${esc(o.dealbreaker_violations[0])}</span>` : ''}
@@ -2548,7 +2559,7 @@
           </div>
           ${state.pitchText ? `<div style="font-size:14px; line-height:1.45; padding:10px; border-radius:12px; background:var(--glass-surface-strong); border:1px solid var(--glass-outline);">${esc(state.pitchText)}</div>` : ''}
           <button id="btnGenCopyPitch" class="btn-soft" style="min-height:44px; font-size:14px;" ${state.pitchLoading ? 'disabled' : ''}>
-            ${I.svg('mail', '', 17)} ${state.pitchText ? 'Copiar mensaje otra vez' : 'Generar y copiar mensaje corto'}
+            ${I.svg('mail', '', 17)} ${state.pitchText ? 'Copiar mensaje otra vez' : (off.opportunity_type === 'freelance_gig' ? 'Generar y copiar propuesta Freelance (1 toque)' : 'Generar y copiar mensaje corto')}
           </button>
         </div>
 
@@ -3481,6 +3492,7 @@
           state.filterNewOnly = false;
           state.filterNew24h = false;
           state.filterTriage = '';
+          state.filterOppType = '';
         } else if (f === 'es') {
           state.filterSpain = !state.filterSpain;
         } else if (f === 'remote') {
@@ -3491,6 +3503,9 @@
           state.filterNew24h = !state.filterNew24h;
         } else if (f === 'match' || f === 'needs_review' || f === 'mismatch') {
           state.filterTriage = (state.filterTriage === f) ? '' : f;
+          if (state.browseMode === 'map') state.browseMode = 'list';
+        } else if (f === 'direct_role' || f === 'freelance_gig') {
+          state.filterOppType = (state.filterOppType === f) ? '' : f;
           if (state.browseMode === 'map') state.browseMode = 'list';
         }
         syncSlide3FilterChips();
