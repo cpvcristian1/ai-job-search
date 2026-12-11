@@ -54,11 +54,17 @@ def bundle_mobile():
                 )
                 index_html.write_text(html, encoding="utf-8")
 
-    # 2. Copy mascot / branding assets
+    # 2. Copy mascot / branding assets and compact offline KBs (System Design)
     assets_src = ROOT / "assets"
     if assets_src.exists():
         assets_dst = WWW_DIR / "assets"
         shutil.copytree(assets_src, assets_dst, ignore=shutil.ignore_patterns("*.tmp", ".DS_Store"))
+
+    sd_kb = ROOT / "data" / "system-design-kb.json"
+    if sd_kb.is_file():
+        data_dst = WWW_DIR / "data"
+        data_dst.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(sd_kb, data_dst / "system-design-kb.json")
 
     # 3. Security sanity check: forbidden files must NEVER be in mobile/www
     forbidden = ["server.py", "job_search_tracker.csv", ".env", "seen_jobs.json", "settings.json"]

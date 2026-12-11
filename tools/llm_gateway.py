@@ -375,6 +375,18 @@ class LLMGateway:
             raise ValueError(f"Refusing non-local llama.cpp host: {self.llamacpp_host}")
         if not is_local_or_private_url(self.ollama_host):
             raise ValueError(f"Refusing non-local Ollama host: {self.ollama_host}")
+        self._breaker_until: dict[str, float] = {}
+        self.breaker_cooldown_sec: float = float(self.config.get("breaker_cooldown_sec", 60.0))
+
+    def is_provider_open(self, provider_id: str, now: float | None = None) -> bool:
+        import time as _t
+        until = self._breaker_until.get(provider_id, 0.0)
+        return (_t.monotonic() if now is None else now) < until
+
+    def trip_provider(self, provider_id: str, now: float | None = None) -> None:
+        import time as _t
+        t_now = _t.monotonic() if now is None else now
+        self._breaker_until[provider_id] = t_now + max(1.0, self.breaker_cooldown_sec)
 
         prov_id = str(self.config.get("cloud_provider") or DEFAULT_CLOUD_PROVIDER).strip().lower()
         if prov_id not in CLOUD_PROVIDERS:
@@ -759,12 +771,13 @@ class LLMGateway:
         want_json = bool(format_json or grammar)
         last_cloud_err: Exception | None = None
 
-        if self.ai_mode in ("api_first", "api_only") and self.has_cloud_api_key():
+        if self.ai_mode in ("api_first", "api_only") and self.has_cloud_api_key() and not self.is_provider_open(self.cloud_provider):
             try:
                 return self.generate_cloud(
                     prompt, system_prompt=system_prompt, format_json=want_json
                 )
             except Exception as exc:
+                self.trip_provider(self.cloud_provider)
                 last_cloud_err = exc
                 if self.ai_mode == "api_only":
                     raise ConnectionError(str(exc)) from exc

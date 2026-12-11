@@ -133,6 +133,10 @@
     flashStats: null,
     flashChoice: null,
     flashLoading: false,
+    sdQuery: '',
+    sdCards: [],
+    sdTotal: 0,
+    sdLoading: false,
     negotiationData: null,
     negotiationLoading: false,
 
@@ -1487,6 +1491,10 @@
       await loadDueFlashcards();
       return;
     }
+    if (mode === 'system_design') {
+      await loadSystemDesignCards();
+      return;
+    }
     state.interviewLoading = true;
     state.interviewEval = null;
     state.interviewIdx = 0;
@@ -1608,6 +1616,13 @@
         stopWalkVoiceMode();
         break;
       }
+      // Context Gate (from TIO-InterviewAssistant): skip short ambient filler before evaluating
+      const fillerRe = /^(ok|okay|yes|yeah|vale|si|sí|claro|exacto|perfecto|entiendo|eh|mm+)[.!?\s]*$/i;
+      const wordCount = spoken.trim().split(/\s+/).filter(Boolean).length;
+      if (fillerRe.test(spoken.trim()) || wordCount < 4) {
+        showToast('Ruido/muletilla ignorada; responde con más detalle.');
+        continue;
+      }
       state.interviewAnswer = spoken.trim();
       state.walkModeStep = 'evaluating';
       render();
@@ -1695,6 +1710,29 @@
       });
       if (res && res.ok) state.flashStreak = Number(res.streak_days || state.flashStreak);
     } catch (_) {}
+  }
+
+  async function loadSystemDesignCards(customQuery) {
+    if (typeof customQuery === 'string') state.sdQuery = customQuery;
+    state.sdLoading = true;
+    render();
+    try {
+      const off = state.selectedOffer || {};
+      const p = new URLSearchParams();
+      if (state.sdQuery.trim()) p.set('q', state.sdQuery.trim());
+      if (off.company) p.set('company', off.company);
+      p.set('limit', '5');
+      const res = await api('/api/interview/system-design?' + p.toString());
+      if (res && res.ok) {
+        state.sdCards = Array.isArray(res.cards) ? res.cards : [];
+        state.sdTotal = Number(res.total_kb || 0);
+      }
+    } catch (e) {
+      showToast('Error cargando System Design: ' + e.message);
+    } finally {
+      state.sdLoading = false;
+      render();
+    }
   }
 
   async function downloadPortfolioHtml() {
@@ -2987,9 +3025,41 @@
           <button type="button" class="chip ${state.interviewMode === 'technical' ? 'chip--active' : ''}" data-iv-mode="technical">Entrevista Técnica</button>
           <button type="button" class="chip ${state.interviewMode === 'client_discovery' ? 'chip--active' : ''}" data-iv-mode="client_discovery">Discovery Cliente</button>
           <button type="button" class="chip ${state.interviewMode === 'flashcards' ? 'chip--active' : ''}" data-iv-mode="flashcards">Flashcards (5 min)</button>
+          <button type="button" class="chip ${state.interviewMode === 'system_design' ? 'chip--active' : ''}" data-iv-mode="system_design">System Design</button>
         </div>
 
-        ${state.interviewMode === 'flashcards' ? `
+        ${state.interviewMode === 'system_design' ? `
+          <div class="glass-card" style="display:flex; flex-direction:column; gap:10px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+              <div>
+                <div style="font-weight:800;">System Design (${state.sdTotal || 762} fichas reales)</div>
+                <div class="slide-caption" style="font-size:12.5px;">Bullets reactivos en español e inglés. Busca incluso en Spanglish (ej. &quot;colas pagos&quot;).</div>
+              </div>
+            </div>
+            <div style="display:flex; gap:8px;">
+              <input id="sdSearchInput" type="search" class="field-input" style="flex:1; min-height:42px; font-size:14px;"
+                value="${esc(state.sdQuery)}" placeholder="Ej. cachear url, colas de pagos, rate limiter..." />
+              <button id="btnSearchSd" type="button" class="btn-soft" style="min-height:42px; padding:6px 14px;">Buscar</button>
+            </div>
+            ${state.sdLoading ? `<div class="slide-caption">Buscando arquitecturas...</div>` : (state.sdCards || []).map((c, sidx) => {
+              const es = c.es || {};
+              const comps = (es.components || c.components || []).slice(0, 3);
+              const botts = (es.bottlenecks || c.bottlenecks || []).slice(0, 2);
+              const trades = (es.tradeoffs || c.tradeoffs || []).slice(0, 2);
+              const cos = (c.companies || []).slice(0, 4);
+              return `
+                <div style="padding:12px; border-radius:12px; background:var(--glass-surface); border:1px solid var(--glass-outline); display:flex; flex-direction:column; gap:6px;">
+                  <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
+                    <div style="font-weight:800; font-size:15px;">${esc(c.title || '')}</div>
+                    <button type="button" class="btn-soft" data-sd-speak="${sidx}" style="min-height:30px; padding:2px 10px; font-size:12px; flex-shrink:0;">Leer</button>
+                  </div>
+                  ${cos.length ? `<div class="chip-row">${cos.map(co => `<span class="chip" style="font-size:11.5px; padding:2px 8px;">${esc(co)}</span>`).join('')}</div>` : ''}
+                  ${comps.length ? `<div style="font-size:13px;"><strong>Arquitectura:</strong> ${esc(comps.join(' · '))}</div>` : ''}
+                  ${botts.length ? `<div style="font-size:13px; color:var(--text-sub);"><strong>Cuellos de botella:</strong> ${esc(botts.join(' · '))}</div>` : ''}
+                  ${trades.length ? `<div style="font-size:13px; color:var(--text-sub);"><strong>Trade-offs:</strong> ${esc(trades.join(' · '))}</div>` : ''}
+                </div>`;
+            }).join('')}
+          </div>` : (state.interviewMode === 'flashcards' ? `
           <div class="glass-card" style="display:flex; flex-direction:column; gap:10px;">
             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
               <span class="pill-badge pill-badge--accent">Racha: ${state.flashStreak}d</span>
@@ -3086,7 +3156,7 @@
               ${(ev.tips || []).slice(0, 3).map(t => `<div style="font-size:14px;">• ${esc(t)}</div>`).join('')}
               ${ev.ai_feedback ? `<div style="font-size:14px; color:var(--text-sub); margin-top:4px;">${esc(ev.ai_feedback)}</div>` : ''}
             </div>
-          </div>` : ''}`} `,
+          </div>` : ''}`)} `,
       footerHtml: `<button id="btnBackToHome" class="btn-primary">Buscar otra oferta ${I.svg('arrowRight', '', 19)}</button>`,
     };
   }
@@ -4183,6 +4253,21 @@
     }
     const bRelFc = document.getElementById('btnReloadFlashcards');
     if (bRelFc) bRelFc.onclick = loadDueFlashcards;
+    const sdInp = document.getElementById('sdSearchInput');
+    if (sdInp) {
+      sdInp.onkeydown = (ev) => { if (ev.key === 'Enter') loadSystemDesignCards(sdInp.value); };
+    }
+    const bSd = document.getElementById('btnSearchSd');
+    if (bSd) bSd.onclick = () => loadSystemDesignCards(sdInp ? sdInp.value : state.sdQuery);
+    document.querySelectorAll('[data-sd-speak]').forEach(btn => {
+      btn.onclick = () => {
+        const c = (state.sdCards || [])[Number(btn.getAttribute('data-sd-speak'))];
+        if (!c) return;
+        const es = c.es || {};
+        const msg = `${c.title}. Arquitectura: ${(es.components || c.components || []).slice(0, 2).join('. ')}. Trade-off: ${(es.tradeoffs || c.tradeoffs || []).slice(0, 1).join('')}`;
+        speakTextAsync(msg);
+      };
+    });
     const bWalk = document.getElementById('btnToggleWalkVoice');
     if (bWalk) bWalk.onclick = startWalkVoiceMode;
     const bSpeakQ = document.getElementById('btnSpeakCurrentQ');

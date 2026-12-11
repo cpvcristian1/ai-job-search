@@ -31,6 +31,33 @@
   let catalogPromise = null;
   let clustersPromise = null;
   let summaryPromise = null;
+  let sdKbPromise = null;
+
+  const SD_SYNONYMS = {
+    cachear: "cache", colas: "queue", cola: "queue", mensajeria: "messaging",
+    notificaciones: "notification", acortador: "url", enlaces: "url",
+    pagos: "payment", pago: "payment", tarifa: "rate", limite: "limit",
+    busqueda: "search", autocompletado: "autocomplete", ubicacion: "location",
+    conductores: "driver", viajes: "ride", transmision: "streaming",
+    colaborativo: "collaborative", reserva: "reservation", asientos: "seat",
+    entradas: "ticket", particionado: "sharding", fragmentacion: "sharding",
+    equilibrador: "balancer"
+  };
+
+  function sdTokenize(txt) {
+    const clean = String(txt || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+    if (!clean) return [];
+    return clean.split(/\s+/).filter((p) => p.length >= 2).map((p) => SD_SYNONYMS[p] || p);
+  }
+
+  async function loadSdKb() {
+    if (!sdKbPromise) {
+      sdKbPromise = originalFetch("data/system-design-kb.json", { cache: "no-cache" })
+        .then((r) => (r.ok ? r.json() : { entries: [] }))
+        .catch(() => ({ entries: [] }));
+    }
+    return sdKbPromise;
+  }
 
   function jsonResponse(data, status = 200) {
     return new Response(JSON.stringify(data), {
@@ -649,6 +676,30 @@
       const sk = (Array.isArray(prof.skills) ? prof.skills : []).map((x) => `<span class="pill">${escHtml(x)}</span>`).join("");
       const htmlDoc = `<!doctype html><html lang="es"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>${escHtml(prof.name)} — Portfolio</title><style>body{margin:0;font-family:system-ui,sans-serif;background:#0b1020;color:#edf2ff;padding:32px 18px}main{max-width:820px;margin:0 auto;display:flex;flex-direction:column;gap:20px}.card{background:#131b31;border:1px solid rgba(255,255,255,.1);border-radius:16px;padding:22px}.pill{display:inline-block;margin:4px;padding:5px 11px;border-radius:999px;background:rgba(94,234,212,.14);color:#5eead4}</style></head><body><main><header class="card"><h1>${escHtml(prof.name || "Portfolio")}</h1><p>${escHtml(prof.target_role || "Software / AI Engineer")}</p></header><section class="card"><h2>Stack</h2><div>${sk}</div></section></main></body></html>`;
       return jsonResponse({ ok: true, filename: "portfolio.html", html: htmlDoc });
+    }
+
+    if (path === "/api/interview/system-design") {
+      const kb = await loadSdKb();
+      const entries = Array.isArray(kb && kb.entries) ? kb.entries : [];
+      const qTxt = (u.searchParams.get("q") || "").trim();
+      const comp = (u.searchParams.get("company") || "").trim().toLowerCase();
+      const lim = Math.max(1, Math.min(15, Number(u.searchParams.get("limit") || 6) || 6));
+      const qToks = sdTokenize(`${qTxt} ${comp}`);
+      const scored = [];
+      for (let i = 0; i < entries.length; i += 1) {
+        const e = entries[i];
+        const bag = sdTokenize([e.title, e.domain, ...(e.keywords || []), ...(e.companies || []), ...(e.components || [])].join(" "));
+        let sc = 0;
+        for (const qt of qToks) {
+          if (bag.includes(qt)) sc += 1.5;
+        }
+        if (comp && Array.isArray(e.companies) && e.companies.some((c) => c.toLowerCase().includes(comp) || comp.includes(c.toLowerCase()))) {
+          sc += 3.5;
+        }
+        if (sc > 0 || !qToks.length) scored.push([sc, e]);
+      }
+      scored.sort((a, b) => (b[0] - a[0]) || ((b[1].companies || []).length - (a[1].companies || []).length));
+      return jsonResponse({ ok: true, total_kb: entries.length, count: Math.min(lim, scored.length), cards: scored.slice(0, lim).map((x) => x[1]) });
     }
 
     return jsonResponse(

@@ -62,6 +62,7 @@ import notifications
 import offer_classify
 import outreach_composer
 import portfolio_builder
+import system_design_kb
 import portal_fetch
 import portal_sync
 import profile_writer
@@ -2283,6 +2284,14 @@ class Handler(BaseHTTPRequestHandler):
                 prof = {}
             html_out = portfolio_builder.build_portfolio_html(master, profile=prof)
             self._json({"ok": True, "filename": "portfolio.html", "html": html_out})
+        elif path == "/api/interview/system-design":
+            q_txt = (qs.get("q", [""])[0] or "").strip()
+            comp = (qs.get("company", [""])[0] or "").strip()
+            try:
+                lim = max(1, min(15, int(qs.get("limit", ["6"])[0] or "6")))
+            except ValueError:
+                lim = 6
+            self._json(system_design_kb.search_kb(q_txt, company=comp, limit=lim))
         elif path == "/api/portals/doctor":
             st = portal_sync.read_sync_status(Path(ROOT), settings=read_settings())
             reg = portal_list(ROOT).get("portals", [])
