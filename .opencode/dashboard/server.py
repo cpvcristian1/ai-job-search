@@ -49,6 +49,7 @@ import cv_tailor
 import detect_reposts
 import email_permutator
 import feedback_ranker
+import flashcards_engine
 import form_inspector
 import geo_offers
 import hiring_manager_finder
@@ -60,6 +61,7 @@ import llm_gateway as lg
 import notifications
 import offer_classify
 import outreach_composer
+import portfolio_builder
 import portal_fetch
 import portal_sync
 import profile_writer
@@ -2234,6 +2236,53 @@ class Handler(BaseHTTPRequestHandler):
                 lim = 5
             alerts = _notif.select_first5_fast_alerts(offers, limit=lim, root=Path(ROOT))
             self._json({"ok": True, "count": len(alerts), "alerts": alerts})
+        elif path == "/api/market/reality":
+            offers = read_offers() or []
+            rem_only = (qs.get("remote", [""])[0] or "").strip().lower() in ("1", "true", "yes")
+            sp_only = (qs.get("spain", [""])[0] or "").strip().lower() in ("1", "true", "yes")
+            sen_f = (qs.get("seniority", [""])[0] or "").strip().lower()
+            try:
+                min_sal = int(qs.get("min_salary", ["0"])[0] or "0")
+            except ValueError:
+                min_sal = 0
+            total = len(offers)
+            matched = 0
+            for o in offers:
+                if rem_only and not o.get("remote") and o.get("workplace") != "remote":
+                    continue
+                if sp_only and not _is_spain_offer(o):
+                    continue
+                if sen_f and str(o.get("seniority") or "").lower() != sen_f:
+                    continue
+                if min_sal > 0:
+                    sal = o.get("salary")
+                    s_max = 0
+                    if isinstance(sal, dict):
+                        s_max = int(sal.get("max") or sal.get("min") or 0)
+                    elif isinstance(sal, (int, float)):
+                        s_max = int(sal)
+                    if s_max < min_sal:
+                        continue
+                matched += 1
+            pct = round((100.0 * matched / total), 1) if total else 0.0
+            self._json({"ok": True, "total_catalog": total, "matching_count": matched, "market_pct": pct})
+        elif path == "/api/flashcards/due":
+            raw_sk = (qs.get("skills", [""])[0] or "").strip()
+            focus = [s.strip() for s in raw_sk.split(",") if s.strip()]
+            try:
+                lim = max(1, min(10, int(qs.get("limit", ["5"])[0] or "5")))
+            except ValueError:
+                lim = 5
+            fc_state = flashcards_engine.load_flashcards_state(root=Path(ROOT))
+            self._json(flashcards_engine.select_due_cards(fc_state, focus_skills=focus, limit=lim))
+        elif path == "/api/portfolio/export":
+            master = resume_schema.load_or_build_master_resume(Path(ROOT), persist=False)
+            try:
+                prof = profile_writer.read_profile()
+            except OSError:
+                prof = {}
+            html_out = portfolio_builder.build_portfolio_html(master, profile=prof)
+            self._json({"ok": True, "filename": "portfolio.html", "html": html_out})
         elif path == "/api/portals/doctor":
             st = portal_sync.read_sync_status(Path(ROOT), settings=read_settings())
             reg = portal_list(ROOT).get("portals", [])
@@ -3445,6 +3494,16 @@ class Handler(BaseHTTPRequestHandler):
                 root=Path(ROOT),
             )
             self._json(res)
+        elif path == "/api/flashcards/answer":
+            body = self._body()
+            cid = str(body.get("card_id") or "").strip()
+            if not cid:
+                return self._json({"ok": False, "error": "card_id es obligatorio"}, 400)
+            is_ok = bool(body.get("correct", False))
+            fc_state = flashcards_engine.load_flashcards_state(root=Path(ROOT))
+            flashcards_engine.record_answer(cid, is_ok, fc_state)
+            flashcards_engine.save_flashcards_state(fc_state, root=Path(ROOT))
+            self._json({"ok": True, "streak_days": fc_state.get("streak_days", 0), "card": fc_state["cards"].get(cid)})
         else:
             self._json({"error": "not found"}, 404)
 

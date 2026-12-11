@@ -40,6 +40,7 @@ salary_data.json
 **/job_scraper/verified_contacts_cache.json
 **/job_scraper/decision_makers_cache.json
 **/job_scraper/fit_eval_cache.json
+**/job_scraper/flashcards_state.json
 **/job_scraper/feedback.jsonl
 **/job_scraper/feedback_signals.json
 **/job_scraper/.ocache.*.tmp

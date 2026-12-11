@@ -120,9 +120,19 @@
     interviewEval: null,
     interviewEvalLoading: false,
     recordingVoice: false,
-    interviewMode: 'technical', // 'technical' | 'client_discovery'
+    interviewMode: 'technical', // 'technical' | 'client_discovery' | 'flashcards'
     walkModeActive: false,
     walkModeStep: 'idle', // 'idle' | 'speaking_q' | 'listening' | 'evaluating' | 'speaking_fb'
+    marketReality: null,
+    marketCalcRemote: true,
+    marketCalcSpain: false,
+    marketCalcMinSal: 0,
+    flashcards: [],
+    flashIdx: 0,
+    flashStreak: 0,
+    flashStats: null,
+    flashChoice: null,
+    flashLoading: false,
     negotiationData: null,
     negotiationLoading: false,
 
@@ -1473,6 +1483,10 @@
     const off = state.selectedOffer || {};
     const mode = customMode || state.interviewMode || (off.opportunity_type === 'freelance_gig' ? 'client_discovery' : 'technical');
     state.interviewMode = mode;
+    if (mode === 'flashcards') {
+      await loadDueFlashcards();
+      return;
+    }
     state.interviewLoading = true;
     state.interviewEval = null;
     state.interviewIdx = 0;
@@ -1624,6 +1638,83 @@
       state.interviewAnswer = '';
     }
     stopWalkVoiceMode();
+  }
+
+  async function loadMarketReality() {
+    const p = new URLSearchParams();
+    if (state.marketCalcRemote) p.set('remote', '1');
+    if (state.marketCalcSpain) p.set('spain', '1');
+    if (state.marketCalcMinSal > 0) p.set('min_salary', String(state.marketCalcMinSal));
+    try {
+      const res = await api('/api/market/reality?' + p.toString());
+      if (res && res.ok) {
+        state.marketReality = res;
+        render();
+      }
+    } catch (e) {
+      showToast('Error calculando mercado: ' + e.message);
+    }
+  }
+
+  async function loadDueFlashcards() {
+    state.flashLoading = true;
+    state.flashChoice = null;
+    render();
+    try {
+      const off = state.selectedOffer || {};
+      const ks = (state.describeData && state.describeData.keyword_scan) || {};
+      const sk = (ks.gap_skills && ks.gap_skills.length ? ks.gap_skills : (off.skills || [])).slice(0, 6);
+      const q = sk.length ? ('?skills=' + encodeURIComponent(sk.join(','))) : '';
+      const res = await api('/api/flashcards/due' + q);
+      if (res && res.ok) {
+        state.flashcards = Array.isArray(res.cards) ? res.cards : [];
+        state.flashIdx = 0;
+        state.flashStreak = Number(res.streak_days || 0);
+        state.flashStats = res.stats || null;
+      }
+    } catch (e) {
+      showToast('No pude cargar flashcards: ' + e.message);
+    } finally {
+      state.flashLoading = false;
+      render();
+    }
+  }
+
+  async function answerFlashcard(optIdx) {
+    const cards = state.flashcards || [];
+    const c = cards[state.flashIdx % Math.max(1, cards.length)];
+    if (!c || state.flashChoice !== null) return;
+    state.flashChoice = optIdx;
+    const isCorrect = Number(optIdx) === Number(c.correct_index);
+    render();
+    try {
+      const res = await api('/api/flashcards/answer', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ card_id: c.id, correct: isCorrect }),
+      });
+      if (res && res.ok) state.flashStreak = Number(res.streak_days || state.flashStreak);
+    } catch (_) {}
+  }
+
+  async function downloadPortfolioHtml() {
+    try {
+      const res = await api('/api/portfolio/export');
+      if (res && res.ok && res.html) {
+        const blob = new Blob([res.html], { type: 'text/html;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = res.filename || 'portfolio.html';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        showToast('Portfolio HTML descargado');
+      }
+    } catch (e) {
+      showToast('Error exportando portfolio: ' + e.message);
+    }
   }
 
   function parseNaturalSearch(raw) {
@@ -2283,6 +2374,25 @@
           </div>
         </div>
 
+        <div class="glass-card" style="display:flex; flex-direction:column; gap:8px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+            <div>
+              <div style="font-size:16px; font-weight:800;">Calculadora de Mercado</div>
+              <div class="slide-caption" style="font-size:12.5px;">Comprueba qué porcentaje del catálogo encaja con tus filtros mínimos.</div>
+            </div>
+            <button id="btnCalcMarket" type="button" class="btn-soft" style="min-height:36px; padding:4px 12px; font-size:13px;">Calcular</button>
+          </div>
+          <div class="chip-row">
+            <button type="button" id="chipCalcRemote" class="chip ${state.marketCalcRemote ? 'chip--active' : ''}">Remoto</button>
+            <button type="button" id="chipCalcSpain" class="chip ${state.marketCalcSpain ? 'chip--active' : ''}">España</button>
+            <button type="button" id="chipCalcSal45" class="chip ${state.marketCalcMinSal >= 45000 ? 'chip--active' : ''}">&ge; 45k &euro;</button>
+          </div>
+          ${state.marketReality ? `
+            <div style="font-size:13.5px; font-weight:700; color:var(--accent);">
+              El ${state.marketReality.market_pct}% del mercado (${Number(state.marketReality.matching_count || 0).toLocaleString('es-ES')} de ${Number(state.marketReality.total_catalog || 0).toLocaleString('es-ES')} ofertas) cumple tus criterios.
+            </div>` : ''}
+        </div>
+
         <button id="btnGoHiddenMarket" class="btn-link-subtle">
           ${I.svg('mail', '', 18)} Escribir a empresas que no han publicado oferta
         </button>`,
@@ -2867,12 +2977,44 @@
     const q = total ? state.interviewQuestions[state.interviewIdx % total] : null;
     const ev = state.interviewEval;
 
+    const fcList = state.flashcards || [];
+    const fc = fcList.length ? fcList[state.flashIdx % fcList.length] : null;
+    const fcStats = state.flashStats || {};
+
     return {
       bodyHtml: `
         <div class="chip-row" style="gap:8px;">
-          <button type="button" class="chip ${state.interviewMode !== 'client_discovery' ? 'chip--active' : ''}" data-iv-mode="technical">Entrevista Técnica</button>
+          <button type="button" class="chip ${state.interviewMode === 'technical' ? 'chip--active' : ''}" data-iv-mode="technical">Entrevista Técnica</button>
           <button type="button" class="chip ${state.interviewMode === 'client_discovery' ? 'chip--active' : ''}" data-iv-mode="client_discovery">Discovery Cliente</button>
+          <button type="button" class="chip ${state.interviewMode === 'flashcards' ? 'chip--active' : ''}" data-iv-mode="flashcards">Flashcards (5 min)</button>
         </div>
+
+        ${state.interviewMode === 'flashcards' ? `
+          <div class="glass-card" style="display:flex; flex-direction:column; gap:10px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
+              <span class="pill-badge pill-badge--accent">Racha: ${state.flashStreak}d</span>
+              <span class="slide-caption" style="font-size:12px;">Dominadas: ${fcStats.mastered || 0} · Repaso: ${fcStats.review || 0} · Débiles: ${fcStats.weak || 0}</span>
+            </div>
+            ${state.flashLoading ? `<div class="slide-caption">Cargando tarjetas...</div>` : (fc ? `
+              <div style="font-size:12px; font-weight:800; color:var(--accent); text-transform:uppercase;">${esc(fc.topic || 'Tech')}</div>
+              <h2 class="slide-h2" style="margin-top:0;">${esc(fc.question)}</h2>
+              <div style="display:flex; flex-direction:column; gap:8px;">
+                ${(fc.options || []).map((opt, oidx) => {
+                  const chosen = state.flashChoice !== null;
+                  const isRight = Number(oidx) === Number(fc.correct_index);
+                  const isPicked = Number(oidx) === Number(state.flashChoice);
+                  const stStyle = !chosen ? '' : (isRight ? 'border-color:var(--ok); background:rgba(16,185,129,0.16);' : (isPicked ? 'border-color:var(--err); background:rgba(239,68,68,0.14);' : ''));
+                  return `<button type="button" class="btn-soft" data-fc-opt="${oidx}" style="text-align:left; justify-content:flex-start; min-height:42px; font-size:13.5px; ${stStyle}" ${chosen ? 'disabled' : ''}>${esc(opt)}</button>`;
+                }).join('')}
+              </div>
+              ${state.flashChoice !== null ? `
+                <div style="font-size:13.5px; padding:10px; border-radius:10px; background:var(--glass-surface); line-height:1.45;">
+                  <strong>Por qué:</strong> ${esc(fc.explanation || '')}
+                </div>
+                <button id="btnNextFlashcard" type="button" class="btn-primary" style="min-height:42px;">Siguiente tarjeta ${I.svg('arrowRight', '', 16)}</button>
+              ` : ''}
+            ` : `<button id="btnReloadFlashcards" type="button" class="btn-soft">Cargar mazo de repaso</button>`)}
+          </div>` : `
 
         <div class="glass-card" style="display:flex; flex-direction:column; gap:8px; border-color:${state.walkModeActive ? 'var(--accent)' : 'var(--glass-outline)'};">
           <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
@@ -2944,7 +3086,7 @@
               ${(ev.tips || []).slice(0, 3).map(t => `<div style="font-size:14px;">• ${esc(t)}</div>`).join('')}
               ${ev.ai_feedback ? `<div style="font-size:14px; color:var(--text-sub); margin-top:4px;">${esc(ev.ai_feedback)}</div>` : ''}
             </div>
-          </div>` : ''}`,
+          </div>` : ''}`} `,
       footerHtml: `<button id="btnBackToHome" class="btn-primary">Buscar otra oferta ${I.svg('arrowRight', '', 19)}</button>`,
     };
   }
@@ -3505,6 +3647,12 @@
         </div>
       </div>
 
+      <div class="glass-card" style="padding:14px; display:flex; flex-direction:column; gap:8px;">
+        <div style="font-weight:800; display:flex; align-items:center; gap:8px;">${I.svg('externalLink', '', 18)} Portfolio Web (1 clic)</div>
+        <div class="slide-caption">Genera una página HTML estática lista para publicar con tu perfil y proyectos.</div>
+        <button id="btnDownloadPortfolio" class="btn-soft" style="min-height:40px; font-size:14px;">Descargar mi Portfolio (.html)</button>
+      </div>
+
       <a href="/classic" class="btn-link-subtle" style="text-decoration:none; font-size:14px;">
         Abrir vista avanzada de escritorio
       </a>`;
@@ -3607,6 +3755,8 @@
     };
     document.getElementById('btnDrawerSaveServer').onclick = () => saveServerConnection(null);
     document.getElementById('btnDrawerUsb').onclick = () => saveServerConnection('http://127.0.0.1:8931');
+    const bPortf = document.getElementById('btnDownloadPortfolio');
+    if (bPortf) bPortf.onclick = downloadPortfolioHtml;
   }
 
   // --- Enlace de eventos de cada diapositiva ---
@@ -3642,6 +3792,15 @@
     if (bUrl) bUrl.onclick = () => inspectLinkedInInput(document.getElementById('linkedinUrlInput').value);
     const bHm = document.getElementById('btnGoHiddenMarket');
     if (bHm) bHm.onclick = () => goSlide(8);
+
+    const bCalcMkt = document.getElementById('btnCalcMarket');
+    if (bCalcMkt) bCalcMkt.onclick = loadMarketReality;
+    const cRem = document.getElementById('chipCalcRemote');
+    if (cRem) cRem.onclick = () => { state.marketCalcRemote = !state.marketCalcRemote; render(); };
+    const cSpa = document.getElementById('chipCalcSpain');
+    if (cSpa) cSpa.onclick = () => { state.marketCalcSpain = !state.marketCalcSpain; render(); };
+    const cS45 = document.getElementById('chipCalcSal45');
+    if (cS45) cS45.onclick = () => { state.marketCalcMinSal = state.marketCalcMinSal >= 45000 ? 0 : 45000; render(); };
 
     // Slide 3
     const searchInp = document.getElementById('offerSearchInput');
@@ -4011,6 +4170,19 @@
     document.querySelectorAll('[data-iv-mode]').forEach(btn => {
       btn.onclick = () => loadInterviewQuestionsForMode(btn.getAttribute('data-iv-mode'));
     });
+    document.querySelectorAll('[data-fc-opt]').forEach(btn => {
+      btn.onclick = () => answerFlashcard(Number(btn.getAttribute('data-fc-opt')));
+    });
+    const bNextFc = document.getElementById('btnNextFlashcard');
+    if (bNextFc) {
+      bNextFc.onclick = () => {
+        state.flashIdx = (state.flashIdx + 1) % Math.max(1, (state.flashcards || []).length);
+        state.flashChoice = null;
+        render();
+      };
+    }
+    const bRelFc = document.getElementById('btnReloadFlashcards');
+    if (bRelFc) bRelFc.onclick = loadDueFlashcards;
     const bWalk = document.getElementById('btnToggleWalkVoice');
     if (bWalk) bWalk.onclick = startWalkVoiceMode;
     const bSpeakQ = document.getElementById('btnSpeakCurrentQ');

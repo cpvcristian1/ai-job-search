@@ -12,6 +12,16 @@
   const LS_FEEDBACK = "autojob_demo_feedback";
   const LS_PROFILE = "autojob_demo_profile";
   const LS_APPLIED = "autojob_demo_applied";
+  const LS_DEALBREAKERS = "autojob_demo_dealbreakers";
+  const LS_FLASHCARDS = "autojob_demo_flashcards";
+
+  const FLASHCARDS_DECK = [
+    { id: "py-gil", topic: "Python", tags: ["python", "backend"], question: "En CPython, ¿cuándo conviene usar multiprocessing frente a threading?", options: ["Para peticiones HTTP concurrentes (I/O-bound)", "Para cálculos CPU-bound que requieren paralelismo real", "Para compartir memoria mutable sin serialización", "Para reducir RAM por worker"], correct_index: 1, explanation: "El GIL serializa bytecode Python en un proceso; en tareas CPU-bound solo multiprocessing usa varios núcleos en paralelo." },
+    { id: "ai-rag-chunk", topic: "AI / LLM / RAG", tags: ["ai", "llm", "rag"], question: "En un sistema RAG, ¿por qué se añade solapamiento (overlap) entre chunks de texto?", options: ["Para reducir el total de vectores", "Para evitar cortar contexto clave justo en la frontera entre fragmentos", "Para eliminar embeddings", "Para hacer el LLM determinista"], correct_index: 1, explanation: "Un overlap del 10-20% preserva continuidad semántica cuando una entidad o idea cruza el límite del chunk." },
+    { id: "sql-idx", topic: "Backend & SQL", tags: ["sql", "postgres", "backend"], question: "Tienes un índice B-Tree en (company_id, created_at). ¿Qué consulta lo aprovecha peor?", options: ["WHERE company_id = 42 AND created_at > '2026-01-01'", "WHERE company_id = 42 ORDER BY created_at DESC", "WHERE created_at > '2026-01-01' sin company_id", "WHERE company_id = 42"], correct_index: 2, explanation: "Por la regla del prefijo izquierdo, filtrar solo por la segunda columna impide aprovechar bien el índice compuesto." },
+    { id: "k8s-probe", topic: "DevOps & Cloud", tags: ["kubernetes", "docker", "devops"], question: "¿Qué diferencia práctica hay entre readinessProbe y livenessProbe en Kubernetes?", options: ["readinessProbe retira tráfico del Pod; livenessProbe reinicia el contenedor", "Ambos reinician el nodo", "livenessProbe solo corre una vez", "readinessProbe borra el Deployment"], correct_index: 0, explanation: "Si el Pod está saturado temporalmente, readiness le quita tráfico sin reiniciarlo; liveness solo reinicia procesos colgados." },
+    { id: "ts-narrow", topic: "Frontend / TS", tags: ["typescript", "react", "frontend"], question: "¿Por qué preferir unknown frente a any al tipar un JSON externo en TypeScript?", options: ["unknown ocupa menos en runtime", "unknown obliga a validar/estrechar el tipo antes de usarlo", "any no existe en TS estricto", "unknown convierte JSON en clases"], correct_index: 1, explanation: "any desactiva el tipado; unknown fuerza guardas explícitas evitando fallos en runtime." }
+  ];
 
   const isNativeCapacitor =
     typeof window !== "undefined" &&
@@ -135,6 +145,12 @@
     if (newOnly && !o.is_new_3d) return false;
     if (triage && String(o.triage_bucket || "needs_review").toLowerCase() !== triage) return false;
     if (oppType && String(o.opportunity_type || "direct_role").toLowerCase() !== oppType) return false;
+    const dbRules = readLS(LS_DEALBREAKERS, { blocked_companies: [] });
+    const blocked = Array.isArray(dbRules.blocked_companies) ? dbRules.blocked_companies : [];
+    if (blocked.length && o.company) {
+      const coLow = String(o.company).toLowerCase();
+      if (blocked.some((b) => b && coLow.includes(String(b).toLowerCase()))) return false;
+    }
     if (onlyRemote && !o.remote && o.workplace !== "remote") return false;
     if (onlySpain && !isSpainOffer(o)) return false;
     if (directAts && !o.is_direct_ats) return false;
@@ -258,7 +274,20 @@
     }
 
     if (path === "/api/preferences/dealbreakers") {
-      return jsonResponse({ ok: true, dealbreakers: [] });
+      if (method === "POST") {
+        const rawB = body.blocked_companies;
+        const blocked = Array.isArray(rawB)
+          ? rawB.map((x) => String(x).trim()).filter(Boolean)
+          : String(rawB || "").split(",").map((x) => x.trim()).filter(Boolean);
+        const rules = {
+          blocked_companies: blocked,
+          min_salary_eur: Number(body.min_salary_eur || 0) || 0,
+          no_onsite: Boolean(body.no_onsite)
+        };
+        writeLS(LS_DEALBREAKERS, rules);
+        return jsonResponse({ ok: true, dealbreakers: rules });
+      }
+      return jsonResponse({ ok: true, dealbreakers: readLS(LS_DEALBREAKERS, { blocked_companies: [], min_salary_eur: 0, no_onsite: false }) });
     }
 
     if (path === "/api/settings") {
@@ -558,6 +587,68 @@
         counter_script: "Gracias por la oferta. Con mi experiencia directa en el stack y los resultados previos, busco acercarme al tramo superior del rango.",
         elevator_pitch_30s: `Llevo años construyendo soluciones en ${(off.skills || ["Python", "IA"]).slice(0, 2).join(" y ")}, con foco en entrega rápida y métricas medibles.`
       });
+    }
+
+    if (path === "/api/market/reality") {
+      const all = await loadAllOffers().catch(() => []);
+      const params = u.searchParams;
+      const remOnly = ["1", "true", "yes"].includes((params.get("remote") || "").toLowerCase());
+      const spOnly = ["1", "true", "yes"].includes((params.get("spain") || "").toLowerCase());
+      const minSal = Number(params.get("min_salary") || 0) || 0;
+      let matched = 0;
+      for (let i = 0; i < all.length; i += 1) {
+        const o = all[i];
+        if (remOnly && !o.remote && o.workplace !== "remote") continue;
+        if (spOnly && !isSpainOffer(o)) continue;
+        if (minSal > 0) {
+          const sMax = (o.salary && typeof o.salary === "object") ? Number(o.salary.max || o.salary.min || 0) : Number(o.salary || 0);
+          if (sMax < minSal) continue;
+        }
+        matched += 1;
+      }
+      const pct = all.length ? Math.round((1000 * matched) / all.length) / 10 : 0;
+      return jsonResponse({ ok: true, total_catalog: all.length, matching_count: matched, market_pct: pct });
+    }
+
+    if (path === "/api/flashcards/due") {
+      const fcState = readLS(LS_FLASHCARDS, { cards: {}, streak_days: 0 });
+      const cardsMap = fcState.cards || {};
+      const skRaw = (u.searchParams.get("skills") || "").toLowerCase();
+      const focus = skRaw ? skRaw.split(",").map((s) => s.trim()).filter(Boolean) : [];
+      const cards = FLASHCARDS_DECK.map((c) => {
+        const st = cardsMap[c.id] || {};
+        const hit = focus.some((f) => c.tags.some((t) => t.includes(f) || f.includes(t)));
+        return { ...c, _hit: hit ? 1 : 0, _weak: st.status === "weak" ? 1 : 0, card_status: st.status || "unseen" };
+      }).sort((a, b) => (b._hit - a._hit) || (b._weak - a._weak));
+      const stats = { mastered: 0, review: 0, weak: 0, unseen: 0 };
+      cards.forEach((c) => { stats[c.card_status] = (stats[c.card_status] || 0) + 1; });
+      return jsonResponse({ ok: true, streak_days: fcState.streak_days || 0, stats, cards });
+    }
+
+    if (path === "/api/flashcards/answer") {
+      const cid = String(body.card_id || "").trim();
+      const fcState = readLS(LS_FLASHCARDS, { cards: {}, streak_days: 0, last_study_date: "" });
+      const cardsMap = fcState.cards || {};
+      const cur = cardsMap[cid] || { reps: 0 };
+      const ok = Boolean(body.correct);
+      const reps = ok ? (cur.reps || 0) + 1 : 0;
+      cardsMap[cid] = { reps, status: ok ? (reps >= 2 ? "mastered" : "review") : "weak", last_correct: ok };
+      const today = new Date().toISOString().slice(0, 10);
+      if (fcState.last_study_date !== today) {
+        fcState.streak_days = (fcState.streak_days || 0) + 1;
+        fcState.last_study_date = today;
+      }
+      fcState.cards = cardsMap;
+      writeLS(LS_FLASHCARDS, fcState);
+      return jsonResponse({ ok: true, streak_days: fcState.streak_days, card: cardsMap[cid] });
+    }
+
+    if (path === "/api/portfolio/export") {
+      const prof = readLS(LS_PROFILE, { name: "Software / AI Engineer", target_role: "Software / AI Engineer", skills: ["Python", "TypeScript", "React", "AI"] });
+      const escHtml = (s) => String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+      const sk = (Array.isArray(prof.skills) ? prof.skills : []).map((x) => `<span class="pill">${escHtml(x)}</span>`).join("");
+      const htmlDoc = `<!doctype html><html lang="es"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>${escHtml(prof.name)} — Portfolio</title><style>body{margin:0;font-family:system-ui,sans-serif;background:#0b1020;color:#edf2ff;padding:32px 18px}main{max-width:820px;margin:0 auto;display:flex;flex-direction:column;gap:20px}.card{background:#131b31;border:1px solid rgba(255,255,255,.1);border-radius:16px;padding:22px}.pill{display:inline-block;margin:4px;padding:5px 11px;border-radius:999px;background:rgba(94,234,212,.14);color:#5eead4}</style></head><body><main><header class="card"><h1>${escHtml(prof.name || "Portfolio")}</h1><p>${escHtml(prof.target_role || "Software / AI Engineer")}</p></header><section class="card"><h2>Stack</h2><div>${sk}</div></section></main></body></html>`;
+      return jsonResponse({ ok: true, filename: "portfolio.html", html: htmlDoc });
     }
 
     return jsonResponse(
