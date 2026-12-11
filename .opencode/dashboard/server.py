@@ -2990,6 +2990,7 @@ class Handler(BaseHTTPRequestHandler):
             desc = str(body.get("description") or "").strip()
             skills = [str(s).strip() for s in (body.get("skills") or []) if str(s).strip()]
             lang = str(body.get("language") or "es").strip()
+            mode = str(body.get("mode") or "technical").strip().lower()
             count = int(body.get("count") or 6)
             use_ai = bool(body.get("use_ai", True))
             if not role and not company:
@@ -2998,6 +2999,7 @@ class Handler(BaseHTTPRequestHandler):
                 {"company": company, "title": role, "description": desc, "skills": skills},
                 count=count,
                 language=lang,
+                mode=mode,
                 root=Path(ROOT),
                 use_ai=use_ai,
             )

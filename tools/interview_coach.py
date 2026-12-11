@@ -115,6 +115,97 @@ def _session_file(slug: str, root: Path | None = None) -> Path:
     return base / "documents" / "applications" / clean / "interview_practice.json"
 
 
+def _deterministic_client_discovery_questions(
+    *,
+    role: str,
+    matched_skills: list[str],
+    project_name: str,
+    language: str = "es",
+) -> list[dict[str, Any]]:
+    """Generate freelance client-discovery questions (scope, rate, timeline, scope creep, handoff)."""
+    is_es = (language or "es").lower().startswith("es")
+    tech = ", ".join(matched_skills[:3] or ["Python", "FastAPI", "React"])
+    proj = project_name or ("tu proyecto principal" if is_es else "your flagship project")
+    role_disp = role or ("este proyecto" if is_es else "this project")
+    if is_es:
+        return [
+            {
+                "id": "q1",
+                "category": "client_scope",
+                "category_label": "Alcance MVP",
+                "question": f"El cliente pide «{role_disp}» con un presupuesto ajustado. ¿Qué preguntas clave le harías en los primeros 5 minutos para definir un MVP entregable en 1 semana?",
+                "target_keywords": matched_skills[:2] or ["MVP", "Requisitos"],
+                "star_hint": "Pregunta por el dolor principal, usuarios reales, criterios de aceptación y qué puede quedar para fase 2.",
+                "suggested_project": proj,
+            },
+            {
+                "id": "q2",
+                "category": "client_rate",
+                "category_label": "Defensa de tarifa",
+                "question": f"El cliente dice: 'Otros freelancers me lo hacen por la mitad usando {tech}'. ¿Cómo defiendes tu tarifa sin sonar defensivo?",
+                "target_keywords": ["ROI", "Riesgo", "Calidad"],
+                "star_hint": "Reencuadra coste vs riesgo de retrabajo, muestra un caso previo y ofrece ajustar alcance en vez de bajar precio.",
+                "suggested_project": proj,
+            },
+            {
+                "id": "q3",
+                "category": "client_timeline",
+                "category_label": "Plazos e hitos",
+                "question": f"¿Cómo dividirías «{role_disp}» en hitos pagables cada 48-72h para dar confianza al cliente desde el día 1?",
+                "target_keywords": ["Hitos", "Demo", "Entrega"],
+                "star_hint": "Define hito 1 (prototipo desplegado), hito 2 (integración core) e hito 3 (tests + documentación).",
+                "suggested_project": proj,
+            },
+            {
+                "id": "q4",
+                "category": "client_creep",
+                "category_label": "Cambios de alcance",
+                "question": "A mitad del proyecto el cliente pide añadir dos integraciones extra 'rápidas' dentro del mismo precio cerrado. ¿Qué respondes exactamente?",
+                "target_keywords": ["Alcance", "Presupuesto", "Prioridad"],
+                "star_hint": "Valida la idea, explica el impacto en fecha/horas y propón incluirlo como hito adicional o intercambio de prioridad.",
+                "suggested_project": proj,
+            },
+            {
+                "id": "q5",
+                "category": "client_close",
+                "category_label": "Cierre de llamada",
+                "question": "Quedan 2 minutos de llamada de discovery y el cliente dice 'Lo pienso y te aviso'. ¿Cómo cierras con un siguiente paso concreto?",
+                "target_keywords": ["Propuesta", "Fecha", "Siguiente paso"],
+                "star_hint": "Resume el problema en 1 frase, fija fecha exacta para enviar propuesta cerrada y acuerda día de seguimiento.",
+                "suggested_project": proj,
+            },
+        ]
+    return [
+        {
+            "id": "q1",
+            "category": "client_scope",
+            "category_label": "MVP Scope",
+            "question": f"The client wants \"{role_disp}\" on a tight budget. What 3 questions do you ask in the first 5 minutes to scope a 1-week MVP?",
+            "target_keywords": matched_skills[:2] or ["MVP", "Scope"],
+            "star_hint": "Ask about core business bottleneck, acceptance criteria, and what moves to phase 2.",
+            "suggested_project": proj,
+        },
+        {
+            "id": "q2",
+            "category": "client_rate",
+            "category_label": "Rate Defense",
+            "question": f"The client says: 'Other freelancers bid half your rate for {tech}'. How do you justify your pricing?",
+            "target_keywords": ["ROI", "Risk", "Delivery"],
+            "star_hint": "Anchor on business outcome and rework risk; offer scope reduction instead of discounting.",
+            "suggested_project": proj,
+        },
+        {
+            "id": "q3",
+            "category": "client_creep",
+            "category_label": "Scope Creep",
+            "question": "Mid-project, the client asks for two extra 'quick' features inside the fixed bid. How do you respond?",
+            "target_keywords": ["Milestone", "Trade-off"],
+            "star_hint": "Acknowledge value, state timeline impact, and offer a paid add-on milestone or priority swap.",
+            "suggested_project": proj,
+        },
+    ]
+
+
 def _deterministic_questions(
     *,
     company: str,
@@ -275,6 +366,7 @@ def generate_interview_questions(
     *,
     count: int = 6,
     language: str = "es",
+    mode: str = "technical",
     root: Path | None = None,
     gateway: lg.LLMGateway | None = None,
     use_ai: bool = True,
@@ -305,17 +397,26 @@ def generate_interview_questions(
     exp_role = str(active_exp[0].get("role") or "") if active_exp else ""
     exp_company = str(active_exp[0].get("company") or "") if active_exp else ""
 
-    base_qs = _deterministic_questions(
-        company=company,
-        role=role,
-        matched_skills=matched,
-        gap_skills=gaps,
-        project_name=proj_name,
-        project_tech=proj_tech,
-        exp_role=exp_role,
-        exp_company=exp_company,
-        language=language,
-    )[: max(1, min(10, int(count or 6)))]
+    clean_mode = "client_discovery" if str(mode or "").strip().lower() in ("client_discovery", "discovery", "freelance") else "technical"
+    if clean_mode == "client_discovery":
+        base_qs = _deterministic_client_discovery_questions(
+            role=role,
+            matched_skills=matched,
+            project_name=proj_name,
+            language=language,
+        )
+    else:
+        base_qs = _deterministic_questions(
+            company=company,
+            role=role,
+            matched_skills=matched,
+            gap_skills=gaps,
+            project_name=proj_name,
+            project_tech=proj_tech,
+            exp_role=exp_role,
+            exp_company=exp_company,
+            language=language,
+        )[: max(1, min(10, int(count or 6)))]
 
     from_ai = False
     if use_ai:

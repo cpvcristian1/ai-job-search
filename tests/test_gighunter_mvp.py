@@ -112,10 +112,13 @@ class TestGigHunterHttpEndpoints(unittest.TestCase):
             }
         }), encoding="utf-8")
 
+        self.p0 = mock.patch.object(server, "ROOT", str(self.tmp))
         self.p1 = mock.patch.object(server, "SEEN_JOBS_CANDIDATES", (str(seen_path),))
         self.p2 = mock.patch.dict(server._OFFERS_CACHE, {"key": None, "offers": None})
+        self.p0.start()
         self.p1.start()
         self.p2.start()
+        self.addCleanup(self.p0.stop)
         self.addCleanup(self.p1.stop)
         self.addCleanup(self.p2.stop)
 
@@ -147,6 +150,26 @@ class TestGigHunterHttpEndpoints(unittest.TestCase):
             p = json.loads(r3.read().decode("utf-8"))
         self.assertTrue(p["ok"])
         self.assertIn("500-900 USD", p["proposal"])
+
+        # Phase 3: client_discovery interview questions via HTTP
+        req_iv = urllib.request.Request(
+            f"http://127.0.0.1:{self.port}/api/interview/start",
+            data=json.dumps({
+                "company": "Cliente Freelancer",
+                "role": "FastAPI RAG MVP",
+                "mode": "client_discovery",
+                "use_ai": False,
+                "count": 5,
+            }).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(req_iv, timeout=10) as r4:
+            iv = json.loads(r4.read().decode("utf-8"))
+        self.assertTrue(iv["ok"])
+        qs_list = (iv.get("session") or {}).get("questions") or iv.get("questions") or []
+        cats = [q.get("category") for q in qs_list]
+        self.assertIn("client_scope", cats)
+        self.assertIn("client_rate", cats)
 
 
 if __name__ == "__main__":

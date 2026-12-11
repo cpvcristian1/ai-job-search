@@ -120,6 +120,9 @@
     interviewEval: null,
     interviewEvalLoading: false,
     recordingVoice: false,
+    interviewMode: 'technical', // 'technical' | 'client_discovery'
+    walkModeActive: false,
+    walkModeStep: 'idle', // 'idle' | 'speaking_q' | 'listening' | 'evaluating' | 'speaking_fb'
     negotiationData: null,
     negotiationLoading: false,
 
@@ -1466,6 +1469,163 @@
     rec.start();
   }
 
+  async function loadInterviewQuestionsForMode(customMode) {
+    const off = state.selectedOffer || {};
+    const mode = customMode || state.interviewMode || (off.opportunity_type === 'freelance_gig' ? 'client_discovery' : 'technical');
+    state.interviewMode = mode;
+    state.interviewLoading = true;
+    state.interviewEval = null;
+    state.interviewIdx = 0;
+    render();
+    try {
+      const res = await api('/api/interview/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          company: off.company || 'Empresa',
+          role: off.title || 'Puesto',
+          description: off.description || '',
+          skills: off.skills || [],
+          mode,
+          count: 5,
+          language: 'es',
+          use_ai: true,
+        }),
+      });
+      const qsRes = res && ((res.session && res.session.questions) || res.questions);
+      if (qsRes && qsRes.length) {
+        state.interviewQuestions = qsRes;
+        state.interviewSlug = res.slug || '';
+      }
+    } catch (e) {
+      showToast('No pude preparar las preguntas: ' + e.message);
+    } finally {
+      state.interviewLoading = false;
+      render();
+    }
+  }
+
+  function speakTextAsync(text) {
+    return new Promise((resolve) => {
+      if (typeof window === 'undefined' || !window.speechSynthesis || !text) {
+        resolve();
+        return;
+      }
+      try {
+        window.speechSynthesis.cancel();
+        const utt = new SpeechSynthesisUtterance(String(text));
+        utt.lang = 'es-ES';
+        utt.rate = 1.02;
+        utt.onend = () => resolve();
+        utt.onerror = () => resolve();
+        window.speechSynthesis.speak(utt);
+      } catch (_) {
+        resolve();
+      }
+    });
+  }
+
+  function listenOnceAsync() {
+    return new Promise((resolve) => {
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SR) {
+        resolve('');
+        return;
+      }
+      const rec = new SR();
+      rec.lang = 'es-ES';
+      rec.interimResults = false;
+      rec.maxAlternatives = 1;
+      let transcript = '';
+      rec.onresult = (ev) => {
+        transcript = ev.results && ev.results[0] && ev.results[0][0] ? ev.results[0][0].transcript : '';
+      };
+      rec.onerror = () => resolve(transcript);
+      rec.onend = () => resolve(transcript);
+      try {
+        rec.start();
+      } catch (_) {
+        resolve('');
+      }
+    });
+  }
+
+  function stopWalkVoiceMode() {
+    state.walkModeActive = false;
+    state.walkModeStep = 'idle';
+    state.recordingVoice = false;
+    if (typeof window !== 'undefined' && window.speechSynthesis) {
+      try { window.speechSynthesis.cancel(); } catch (_) {}
+    }
+    render();
+  }
+
+  async function startWalkVoiceMode() {
+    if (state.walkModeActive) {
+      stopWalkVoiceMode();
+      return;
+    }
+    const qs = state.interviewQuestions || [];
+    if (!qs.length) {
+      await loadInterviewQuestionsForMode(state.interviewMode);
+    }
+    state.walkModeActive = true;
+    while (state.walkModeActive && (state.interviewQuestions || []).length) {
+      const q = state.interviewQuestions[state.interviewIdx % state.interviewQuestions.length];
+      state.walkModeStep = 'speaking_q';
+      render();
+      await speakTextAsync(q ? q.question : '');
+      if (!state.walkModeActive) break;
+
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SR) {
+        showToast('Reconocimiento de voz no disponible en este navegador; usa el cuadro de texto.');
+        stopWalkVoiceMode();
+        break;
+      }
+      state.walkModeStep = 'listening';
+      state.recordingVoice = true;
+      render();
+      const spoken = await listenOnceAsync();
+      state.recordingVoice = false;
+      if (!state.walkModeActive) break;
+      if (!spoken || !spoken.trim()) {
+        showToast('No detecté voz. Pulsa Empezar para reintentar.');
+        stopWalkVoiceMode();
+        break;
+      }
+      state.interviewAnswer = spoken.trim();
+      state.walkModeStep = 'evaluating';
+      render();
+      try {
+        const res = await api('/api/interview/evaluate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            slug: state.interviewSlug || '',
+            question_id: (q && q.id) || 'q1',
+            question: (q && q.question) || '',
+            answer: state.interviewAnswer,
+            language: 'es',
+            use_ai: false,
+          }),
+        });
+        if (res && res.evaluation) {
+          state.interviewEval = res.evaluation;
+          const tips = Array.isArray(res.evaluation.tips) ? res.evaluation.tips : [];
+          const fbSpoken = `Nota ${Math.round(res.evaluation.total_score || 0)} sobre 100. ${tips[0] || res.evaluation.ai_feedback || ''}`;
+          state.walkModeStep = 'speaking_fb';
+          render();
+          await speakTextAsync(fbSpoken);
+        }
+      } catch (_) {}
+      if (!state.walkModeActive) break;
+      state.interviewIdx = (state.interviewIdx + 1) % state.interviewQuestions.length;
+      state.interviewAnswer = '';
+    }
+    stopWalkVoiceMode();
+  }
+
   function parseNaturalSearch(raw) {
     let text = String(raw || '').trim();
     let changedFilter = false;
@@ -2709,6 +2869,27 @@
 
     return {
       bodyHtml: `
+        <div class="chip-row" style="gap:8px;">
+          <button type="button" class="chip ${state.interviewMode !== 'client_discovery' ? 'chip--active' : ''}" data-iv-mode="technical">Entrevista Técnica</button>
+          <button type="button" class="chip ${state.interviewMode === 'client_discovery' ? 'chip--active' : ''}" data-iv-mode="client_discovery">Discovery Cliente</button>
+        </div>
+
+        <div class="glass-card" style="display:flex; flex-direction:column; gap:8px; border-color:${state.walkModeActive ? 'var(--accent)' : 'var(--glass-outline)'};">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+            <div>
+              <div style="font-weight:800;">Modo Caminar (Voz manos libres)</div>
+              <div class="slide-caption" style="font-size:12.5px;">Escucha la pregunta, responde hablando y recibe feedback por audio.</div>
+            </div>
+            ${state.walkModeActive ? `<span class="pill-badge pill-badge--accent">${state.walkModeStep === 'listening' ? 'Escuchando...' : (state.walkModeStep === 'speaking_q' ? 'Leyendo pregunta' : (state.walkModeStep === 'speaking_fb' ? 'Leyendo feedback' : 'Evaluando'))}</span>` : ''}
+          </div>
+          <div style="display:flex; gap:8px;">
+            <button id="btnToggleWalkVoice" type="button" class="${state.walkModeActive ? 'btn-soft' : 'btn-primary'}" style="flex:1; min-height:44px; font-size:14px;">
+              ${I.svg('mic', '', 17)} ${state.walkModeActive ? 'Detener simulacro voz' : 'Empezar simulacro por voz'}
+            </button>
+            <button id="btnSpeakCurrentQ" type="button" class="btn-soft" style="min-height:44px; padding:6px 12px; font-size:13px;">Leer</button>
+          </div>
+        </div>
+
         <div style="display:flex; align-items:center; justify-content:space-between;">
           <span class="slide-caption" style="font-weight:800;">Pregunta ${total ? ((state.interviewIdx % total) + 1) : 1} de ${total || 1}</span>
           <div style="display:flex; gap:8px;">
@@ -3827,6 +4008,18 @@
     if (bApplied) bApplied.onclick = markApplicationSentAndPrepareInterview;
 
     // Slide 7
+    document.querySelectorAll('[data-iv-mode]').forEach(btn => {
+      btn.onclick = () => loadInterviewQuestionsForMode(btn.getAttribute('data-iv-mode'));
+    });
+    const bWalk = document.getElementById('btnToggleWalkVoice');
+    if (bWalk) bWalk.onclick = startWalkVoiceMode;
+    const bSpeakQ = document.getElementById('btnSpeakCurrentQ');
+    if (bSpeakQ) {
+      bSpeakQ.onclick = () => {
+        const q = (state.interviewQuestions || [])[state.interviewIdx % Math.max(1, (state.interviewQuestions || []).length)];
+        if (q && q.question) speakTextAsync(q.question);
+      };
+    }
     const bPrevQ = document.getElementById('btnPrevQ');
     if (bPrevQ && state.interviewQuestions.length) {
       bPrevQ.onclick = () => {

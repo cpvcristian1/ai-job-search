@@ -509,6 +509,57 @@
       return jsonResponse({ ok: true, followups: steps });
     }
 
+    if (path === "/api/interview/start") {
+      const role = String(body.role || body.title || "este puesto").trim();
+      const comp = String(body.company || "esta empresa").trim();
+      const mode = String(body.mode || "technical").toLowerCase();
+      const qs = mode === "client_discovery"
+        ? [
+            { id: "q1", category_label: "Alcance MVP", question: `El cliente pide "${role}" con presupuesto ajustado. ¿Qué 3 preguntas haces para cerrar un MVP en 1 semana?` },
+            { id: "q2", category_label: "Defensa de tarifa", question: "El cliente dice que otros cobran la mitad. ¿Cómo defiendes tu tarifa sin bajar el precio?" },
+            { id: "q3", category_label: "Cambios de alcance", question: "A mitad del proyecto pide dos extras gratis dentro del presupuesto cerrado. ¿Qué respondes?" },
+            { id: "q4", category_label: "Hitos", question: `¿Cómo divides "${role}" en hitos de 48-72h para generar confianza?` }
+          ]
+        : [
+            { id: "q1", category_label: "Core técnico", question: `Para "${role}" en ${comp}, describe un problema técnico complejo que resolviste y cómo mediste la mejora.` },
+            { id: "q2", category_label: "Arquitectura", question: `Si tuvieras que diseñar desde cero un componente crítico para "${role}", ¿qué decisiones tomarías?` },
+            { id: "q3", category_label: "Comportamiento", question: "Cuéntame una ocasión con un fallo urgente cerca de una entrega. ¿Cómo actuaste?" },
+            { id: "q4", category_label: "Impacto", question: "¿Cuál es el proyecto técnico del que estás más orgulloso y qué métrica cambió?" }
+          ];
+      return jsonResponse({
+        ok: true,
+        slug: "static-session",
+        mode,
+        session: { slug: "static-session", mode, questions: qs },
+        questions: qs
+      });
+    }
+
+    if (path === "/api/interview/evaluate") {
+      const ans = String(body.answer || "").trim();
+      const words = ans ? ans.split(/\s+/).length : 0;
+      const hasNum = /\d/.test(ans);
+      const score = Math.min(95, Math.max(38, 42 + Math.min(35, words) + (hasNum ? 15 : 0)));
+      const tips = [];
+      if (words < 25) tips.push("Desarrolla un poco más el contexto y las decisiones tomadas.");
+      if (!hasNum) tips.push("Añade una métrica concreta (tiempo, % mejora, usuarios o presupuesto).");
+      if (!tips.length) tips.push("Buena estructura y detalle cuantificable.");
+      return jsonResponse({ ok: true, evaluation: { total_score: score, tips, ai_feedback: tips[0] } });
+    }
+
+    if (path === "/api/interview/negotiation") {
+      const off = body.offer || {};
+      return jsonResponse({
+        ok: true,
+        company: off.company || "Empresa",
+        target_anchor: "Tramo alto según impacto",
+        market_band: "Referencia mercado Tech",
+        walk_away: "Mínimo neto compatible",
+        counter_script: "Gracias por la oferta. Con mi experiencia directa en el stack y los resultados previos, busco acercarme al tramo superior del rango.",
+        elevator_pitch_30s: `Llevo años construyendo soluciones en ${(off.skills || ["Python", "IA"]).slice(0, 2).join(" y ")}, con foco en entrega rápida y métricas medibles.`
+      });
+    }
+
     return jsonResponse(
       {
         ok: false,
