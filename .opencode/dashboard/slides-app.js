@@ -283,7 +283,8 @@
   async function api(path, opts, timeoutMs) {
     const o = opts || {};
     const isNative = window.MobileConfig && window.MobileConfig.isCapacitorNative && window.MobileConfig.isCapacitorNative();
-    if (isNative && !getServerUrl()) {
+    const hasBridge = Boolean(typeof window !== 'undefined' && window.__AUTOJOB_STATIC_BRIDGE__);
+    if (isNative && !getServerUrl() && !hasBridge) {
       throw new Error('Conecta primero el servidor de tu PC en Ajustes.');
     }
     const token = localStorage.getItem('autojob_api_token') || '';
@@ -383,12 +384,25 @@
       try {
         const h = await api('/api/health', {}, 3500);
         state.healthOk = Boolean(h && h.ok);
-        state.healthText = state.healthOk ? 'Conectado al servidor' : 'Sin conexión';
+        state.healthText = state.healthOk ? (h.mode === 'static-catalog' ? 'Catálogo nube (sin PC)' : 'Conectado al servidor') : 'Sin conexión';
         state.serverPromptNeeded = false;
       } catch (e) {
-        state.healthOk = false;
-        state.healthText = e.message;
-        state.serverPromptNeeded = isNative && !getServerUrl();
+        if (typeof window !== 'undefined' && window.__AUTOJOB_STATIC_BRIDGE__ && getServerUrl() === 'http://127.0.0.1:8931') {
+          try { localStorage.removeItem('autojob_server_url'); } catch (_) {}
+          try {
+            const h2 = await api('/api/health', {}, 3500);
+            state.healthOk = Boolean(h2 && h2.ok);
+            state.healthText = 'Catálogo nube (sin PC)';
+            state.serverPromptNeeded = false;
+          } catch (e2) {
+            state.healthOk = false;
+            state.healthText = e2.message;
+          }
+        } else {
+          state.healthOk = false;
+          state.healthText = e.message;
+          state.serverPromptNeeded = isNative && !getServerUrl() && !window.__AUTOJOB_STATIC_BRIDGE__;
+        }
       }
 
       if (state.healthOk) {

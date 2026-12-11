@@ -1,0 +1,521 @@
+/**
+ * PerVaq Lab — AutoJob Static Catalog Bridge (apps/ai-job-search/demo-bridge.js)
+ * Conecta el dashboard de AutoJob con el catálogo público saneado y particionado
+ * (data/manifest.json + data/offers-XX.ndjson + data/clusters.json) cuando
+ * se ejecuta de forma estática sin servidor Python local.
+ */
+(() => {
+  window.__AUTOJOB_STATIC_BRIDGE__ = true;
+  const originalFetch = window.fetch.bind(window);
+  const LS_FAV = "autojob_favorites";
+  const LS_SEARCHES = "autojob_demo_saved_searches";
+  const LS_FEEDBACK = "autojob_demo_feedback";
+  const LS_PROFILE = "autojob_demo_profile";
+  const LS_APPLIED = "autojob_demo_applied";
+
+  const isNativeCapacitor =
+    typeof window !== "undefined" &&
+    Boolean(window.Capacitor && typeof window.Capacitor.isNativePlatform === "function" && window.Capacitor.isNativePlatform());
+  const DATA_BASE = isNativeCapacitor ? "https://pervaq-lab.pages.dev/apps/ai-job-search/data/" : "data/";
+
+  let catalogPromise = null;
+  let clustersPromise = null;
+  let summaryPromise = null;
+
+  function jsonResponse(data, status = 200) {
+    return new Response(JSON.stringify(data), {
+      status,
+      headers: { "Content-Type": "application/json; charset=utf-8" }
+    });
+  }
+
+  function readLS(key, fallback) {
+    try {
+      const raw = localStorage.getItem(key);
+      return raw ? JSON.parse(raw) : fallback;
+    } catch {
+      return fallback;
+    }
+  }
+
+  function writeLS(key, val) {
+    try {
+      localStorage.setItem(key, JSON.stringify(val));
+    } catch {
+      // Almacenamiento restringido
+    }
+  }
+
+  async function loadSummary() {
+    if (!summaryPromise) {
+      summaryPromise = originalFetch(DATA_BASE + "summary.json", { cache: "no-cache" }).then((r) => {
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        return r.json();
+      });
+    }
+    return summaryPromise;
+  }
+
+  async function loadClusters() {
+    if (!clustersPromise) {
+      clustersPromise = originalFetch(DATA_BASE + "clusters.json", { cache: "no-cache" }).then((r) => {
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        return r.json();
+      });
+    }
+    return clustersPromise;
+  }
+
+  async function loadAllOffers() {
+    if (!catalogPromise) {
+      catalogPromise = (async () => {
+        const manifestRes = await originalFetch(DATA_BASE + "manifest.json", { cache: "no-cache" });
+        if (!manifestRes.ok) throw new Error("HTTP " + manifestRes.status);
+        const manifest = await manifestRes.json();
+        const chunks = Array.isArray(manifest.chunks) ? manifest.chunks : [];
+
+        const texts = await Promise.all(
+          chunks.map((c) => originalFetch(DATA_BASE + c.file, { cache: "no-cache" }).then((r) => r.text()))
+        );
+
+        const offers = [];
+        for (const txt of texts) {
+          const lines = txt.split("\n");
+          for (let i = 0; i < lines.length; i += 1) {
+            const line = lines[i].trim();
+            if (!line) continue;
+            try {
+              offers.push(JSON.parse(line));
+            } catch {
+              // Ignorar línea malformada
+            }
+          }
+        }
+        return offers;
+      })();
+    }
+    return catalogPromise;
+  }
+
+  function isSpainOffer(o) {
+    const c = String((o.geo && o.geo.country) || "").toLowerCase();
+    const rc = String((o.geo && o.geo.region_code) || "").toUpperCase();
+    const loc = String(o.location || "").toLowerCase();
+    return rc === "ES" || c === "españa" || c === "spain" || loc.includes("españa") || loc.includes("spain");
+  }
+
+  function matchesOffer(o, params) {
+    const q = (params.get("q") || "").trim().toLowerCase();
+    const excludeRaw = (params.get("exclude") || "").trim().toLowerCase();
+    const excludeTerms = excludeRaw ? excludeRaw.split(/[,\s]+/).filter(Boolean) : [];
+    const workplace = (params.get("workplace") || "").trim().toLowerCase();
+    const seniority = (params.get("seniority") || "").trim().toLowerCase();
+    const skill = (params.get("skill") || "").trim().toLowerCase();
+    const portal = (params.get("portal") || "").trim().toLowerCase();
+    const atsProvider = (params.get("ats_provider") || "").trim().toLowerCase();
+    const hubId = (params.get("hub_id") || "").trim();
+    const onlyRemote = ["1", "true", "yes"].includes((params.get("remote") || "").toLowerCase());
+    const onlySpain =
+      ["1", "true", "yes"].includes((params.get("spain") || "").toLowerCase()) ||
+      ["es", "spain", "españa"].includes((params.get("country") || "").toLowerCase());
+    const directAts = ["1", "true", "yes"].includes((params.get("direct_ats") || "").toLowerCase());
+    const hideRecruiters = ["1", "true", "yes"].includes((params.get("hide_recruiters") || "").toLowerCase());
+    const hideGhosts = ["1", "true", "yes"].includes((params.get("hide_ghosts") || "").toLowerCase());
+    const newOnly = ["1", "true", "yes"].includes((params.get("new_only") || "").toLowerCase());
+    const new24h = ["1", "true", "yes"].includes((params.get("new_24h") || "").toLowerCase());
+    const triage = (params.get("triage") || "").trim().toLowerCase();
+    const oppType = (params.get("opp_type") || "").trim().toLowerCase();
+
+    if (new24h) {
+      const age = o.age_days;
+      if (!o.is_new_24h && !(typeof age === "number" && age <= 1)) {
+        if (!o.is_new_3d || Number(o.new_days_left || 0) < 3) return false;
+      }
+    }
+    if (newOnly && !o.is_new_3d) return false;
+    if (triage && String(o.triage_bucket || "needs_review").toLowerCase() !== triage) return false;
+    if (oppType && String(o.opportunity_type || "direct_role").toLowerCase() !== oppType) return false;
+    if (onlyRemote && !o.remote && o.workplace !== "remote") return false;
+    if (onlySpain && !isSpainOffer(o)) return false;
+    if (directAts && !o.is_direct_ats) return false;
+    if (hideRecruiters && o.is_recruiter) return false;
+    if (hideGhosts && o.ghost_level === "high") return false;
+    if (portal && String(o.portal || "").toLowerCase() !== portal) return false;
+    if (atsProvider && String(o.ats_provider || "").toLowerCase() !== atsProvider) return false;
+    if (seniority && String(o.seniority || "").toLowerCase() !== seniority) return false;
+    if (workplace && String(o.workplace || "").toLowerCase() !== workplace) return false;
+    if (hubId && String((o.geo && o.geo.hub_id) || "") !== hubId) return false;
+    if (skill) {
+      const skills = (o.skills || []).map((s) => String(s).toLowerCase());
+      if (!skills.some((s) => s.includes(skill))) return false;
+    }
+    if (q || excludeTerms.length) {
+      const hay = [
+        o.title,
+        o.company,
+        o.location,
+        o.hiring_jurisdiction,
+        o.description,
+        o.ats_label,
+        ...(o.skills || [])
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      if (q) {
+        const orTerms = q.includes("|") ? q.split("|").map((t) => t.trim()).filter(Boolean) : [q];
+        if (!orTerms.some((term) => hay.includes(term))) return false;
+      }
+      if (excludeTerms.length && excludeTerms.some((term) => hay.includes(term))) return false;
+    }
+    return true;
+  }
+
+  function buildClustersFromOffers(list) {
+    const map = new Map();
+    for (let i = 0; i < list.length; i += 1) {
+      const o = list[i];
+      if (!o.geo || typeof o.geo.lat !== "number" || typeof o.geo.lon !== "number") continue;
+      const id = o.geo.hub_id || `${o.geo.city}-${o.geo.country}`;
+      let c = map.get(id);
+      if (!c) {
+        c = {
+          id,
+          city: o.geo.city || "Remoto",
+          country: o.geo.country || "Global",
+          region_code: o.geo.region_code || "",
+          lat: o.geo.lat,
+          lon: o.geo.lon,
+          is_virtual_hub: Boolean(o.geo.is_virtual_hub),
+          count: 0,
+          remote_count: 0
+        };
+        map.set(id, c);
+      }
+      c.count += 1;
+      if (o.remote || o.workplace === "remote") c.remote_count += 1;
+    }
+    return Array.from(map.values()).sort((a, b) => b.count - a.count);
+  }
+
+  function shouldIntercept(urlStr) {
+    // Si el usuario configuró explícitamente un servidor local/Tailscale remoto, no interceptar
+    const customBase = (localStorage.getItem("autojob_server_url") || "").trim();
+    if (customBase) return false;
+    try {
+      const u = new URL(urlStr, window.location.href);
+      return u.origin === window.location.origin && u.pathname.startsWith("/api/");
+    } catch {
+      return false;
+    }
+  }
+
+  window.fetch = async function bridgedFetch(input, init) {
+    const urlStr = typeof input === "string" ? input : input && input.url ? input.url : "";
+    if (!shouldIntercept(urlStr)) {
+      return originalFetch(input, init);
+    }
+
+    const u = new URL(urlStr, window.location.href);
+    const path = u.pathname;
+    const method = ((init && init.method) || "GET").toUpperCase();
+    let body = {};
+    if (init && typeof init.body === "string" && init.body.trim().startsWith("{")) {
+      try {
+        body = JSON.parse(init.body);
+      } catch {
+        body = {};
+      }
+    }
+
+    if (path === "/api/health") {
+      return jsonResponse({ ok: true, mode: "static-catalog" });
+    }
+
+    if (path === "/api/profile") {
+      if (method === "POST") {
+        writeLS(LS_PROFILE, body);
+        return jsonResponse({ ok: true, profile: body, gate: { ready: true } });
+      }
+      const prof = readLS(LS_PROFILE, {
+        name: "Modo Explorador",
+        target_role: "Software / AI Engineer",
+        skills: ["TypeScript", "Python", "React", "AI"],
+        remote_only: false
+      });
+      return jsonResponse({ ok: true, profile: prof, gate: { ready: true } });
+    }
+
+    if (path === "/api/cv/master") {
+      return jsonResponse({
+        ok: true,
+        resume: {
+          contact: { name: "Modo Explorador" },
+          skills: ["TypeScript", "Python", "React", "AI"],
+          stories: []
+        }
+      });
+    }
+
+    if (path === "/api/preferences/dealbreakers") {
+      return jsonResponse({ ok: true, dealbreakers: [] });
+    }
+
+    if (path === "/api/settings") {
+      return jsonResponse({ ok: true, settings: { mode: "static-catalog" } });
+    }
+
+    if (path === "/api/ai/config" || path === "/api/ai/status") {
+      return jsonResponse({ ok: true, configured: false, mode: "static-catalog" });
+    }
+
+    if (path === "/api/pipeline/summary") {
+      try {
+        return jsonResponse(await loadSummary());
+      } catch {
+        return jsonResponse({ ok: true, total_available: 0, new_offers_3d: 0, by_portal: {} });
+      }
+    }
+
+    if (path === "/api/favorites") {
+      return jsonResponse({ ok: true, favorites: readLS(LS_FAV, []) });
+    }
+
+    if (path === "/api/favorites/toggle") {
+      const favs = readLS(LS_FAV, []);
+      const key = body.key;
+      const idx = favs.findIndex((f) => f.key === key || f === key);
+      let active = false;
+      if (idx >= 0) {
+        favs.splice(idx, 1);
+      } else if (key) {
+        favs.unshift(body.offer || { key, title: body.title || key, company: body.company || "" });
+        active = true;
+      }
+      writeLS(LS_FAV, favs);
+      return jsonResponse({ ok: true, favorited: active, favorites: favs });
+    }
+
+    if (path === "/api/saved-searches") {
+      if (method === "POST") {
+        const list = readLS(LS_SEARCHES, []);
+        list.unshift({ id: Date.now().toString(36), ...body });
+        writeLS(LS_SEARCHES, list);
+        return jsonResponse({ ok: true, searches: list });
+      }
+      return jsonResponse({ ok: true, searches: readLS(LS_SEARCHES, []) });
+    }
+
+    if (path === "/api/saved-searches/delete") {
+      const list = readLS(LS_SEARCHES, []).filter((s) => s.id !== body.id);
+      writeLS(LS_SEARCHES, list);
+      return jsonResponse({ ok: true, searches: list });
+    }
+
+    if (path === "/api/feedback") {
+      const list = readLS(LS_FEEDBACK, []);
+      list.push({ ...body, ts: Date.now() });
+      writeLS(LS_FEEDBACK, list.slice(-200));
+      return jsonResponse({ ok: true });
+    }
+
+    if (path === "/api/offers/map") {
+      const params = u.searchParams;
+      const hasFilters = [
+        "q", "exclude", "workplace", "seniority", "skill", "portal",
+        "ats_provider", "hub_id", "remote", "spain", "country",
+        "direct_ats", "hide_recruiters", "hide_ghosts", "new_only",
+        "new_24h", "triage", "opp_type"
+      ].some((k) => Boolean(params.get(k)));
+      const limitRaw = params.get("limit");
+      const limitN = limitRaw !== null && limitRaw !== "" ? Math.min(250, Math.max(0, Number(limitRaw) || 0)) : 40;
+      const offsetN = Math.max(0, Number(params.get("offset") || 0) || 0);
+
+      if (!hasFilters && limitN === 0) {
+        try {
+          const pre = await loadClusters();
+          return jsonResponse({ ...pre, offset: 0, has_more: false, offers: [] });
+        } catch {
+          // Fallback a carga completa si faltara clusters.json
+        }
+      }
+
+      const all = await loadAllOffers();
+      const filtered = hasFilters ? all.filter((o) => matchesOffer(o, params)) : all;
+      const clusters = buildClustersFromOffers(filtered);
+      const slice = limitN > 0 ? filtered.slice(offsetN, offsetN + limitN) : [];
+      return jsonResponse({
+        total_offers: filtered.length,
+        visible_offers_count: filtered.length,
+        offset: offsetN,
+        has_more: offsetN + slice.length < filtered.length,
+        clusters,
+        offers: slice
+      });
+    }
+
+    if (path === "/api/offers") {
+      const params = u.searchParams;
+      const all = await loadAllOffers();
+      const summary = await loadSummary().catch(() => ({ by_portal: {}, new_offers_3d: 0 }));
+      const filtered = all.filter((o) => matchesOffer(o, params));
+      const offsetN = Math.max(0, Number(params.get("offset") || 0) || 0);
+      const limitRaw = params.get("limit");
+      const limitN = limitRaw !== null && limitRaw !== "" ? Math.max(0, Number(limitRaw) || 0) : 200;
+      const slice = limitN > 0 ? filtered.slice(offsetN, offsetN + limitN) : filtered.slice(offsetN);
+      return jsonResponse({
+        empty: false,
+        total_available: all.length,
+        total_filtered: filtered.length,
+        new_count_3d: summary.new_offers_3d || 0,
+        by_portal: summary.by_portal || {},
+        offers: slice
+      });
+    }
+
+    if (path === "/api/offers/describe") {
+      const keyQ = (u.searchParams.get("key") || "").trim();
+      const urlQ = (u.searchParams.get("url") || "").trim();
+      const all = await loadAllOffers().catch(() => []);
+      const target = all.find((o) => (keyQ && o.key === keyQ) || (urlQ && o.url === urlQ));
+      if (!target) {
+        const sum = await loadSummary().catch(() => ({ total_available: 0, by_portal: {} }));
+        return jsonResponse({ ok: true, total: sum.total_available || 0, by_portal: sum.by_portal || {} });
+      }
+      const matched = Array.isArray(target.matched_skills) ? target.matched_skills : [];
+      const gaps = Array.isArray(target.gap_skills) ? target.gap_skills : [];
+      const cov = Number(target.keyword_coverage_pct || target.unified_match_pct || 60);
+      const favs = readLS(LS_FAV, []);
+      const isFav = favs.some((f) => (f && f.key ? f.key : f) === target.key);
+      const sal = target.salary && typeof target.salary === "object"
+        ? `${target.salary.min || ""}-${target.salary.max || ""} ${target.salary.currency || "EUR"}`
+        : String(target.salary || "");
+      return jsonResponse({
+        ok: true,
+        offer: target,
+        keyword_scan: {
+          matched_skills: matched,
+          gap_skills: gaps,
+          coverage_pct: cov,
+          match_tier: target.match_tier || (cov >= 70 ? "strong" : "good")
+        },
+        classification: {
+          seniority: target.seniority || "mid",
+          workplace: target.workplace || (target.remote ? "remote" : "onsite"),
+          triage_bucket: target.triage_bucket || "needs_review"
+        },
+        details: {
+          description_text: String(target.description || target.snippet || "").trim(),
+          highlights: [
+            target.hiring_jurisdiction || target.location || (target.remote ? "Remoto" : ""),
+            target.is_direct_ats ? "Contratación directa en web de la empresa" : "",
+            (target.skills && target.skills.length) ? ("Tecnologías: " + target.skills.slice(0, 6).join(", ")) : ""
+          ].filter(Boolean),
+          fit_breakdown: {
+            stack: Math.min(99, Math.max(20, Math.round(cov))),
+            seniority: 82,
+            logistics: target.remote || isSpainOffer(target) ? 95 : 65,
+            growth: Math.max(40, 95 - gaps.length * 8)
+          },
+          salary: sal,
+          location: String(target.hiring_jurisdiction || target.location || ""),
+          remote: Boolean(target.remote),
+          portal: String(target.portal || ""),
+          posted: String(target.first_seen || target.posted_date || target.discovered_at || ""),
+          url: String(target.url || ""),
+          is_favorite: isFav,
+          live_status: { verdict: "unchecked", reason: "" }
+        },
+        eval_freshness: { stale: false, old_settings: false, posting_updated: false, evaluated_at: "" }
+      });
+    }
+
+    if (path === "/api/profile-skills") {
+      const prof = readLS(LS_PROFILE, { skills: ["TypeScript", "Python", "React", "AI"] });
+      return jsonResponse({ skills: Array.isArray(prof.skills) ? prof.skills : [] });
+    }
+
+    if (path === "/api/applied" || path === "/api/applications") {
+      const list = readLS(LS_APPLIED, []);
+      if (method === "POST") {
+        const entry = { id: Date.now().toString(36), status: "applied", applied_at: new Date().toISOString().slice(0, 10), ...body };
+        list.unshift(entry);
+        writeLS(LS_APPLIED, list.slice(0, 200));
+        return jsonResponse({ ok: true, application: entry, applications: list });
+      }
+      return jsonResponse({ ok: true, applications: list });
+    }
+
+    if (path === "/api/outreach/pitch" || path === "/api/outreach/freelance-proposal") {
+      const off = body.offer || {};
+      const title = String(off.title || "este puesto").trim();
+      const comp = String(off.company || "vuestro equipo").trim();
+      const sk = (Array.isArray(off.skills) && off.skills.length) ? off.skills.slice(0, 3).join(", ") : "Python / IA";
+      const txt = path.endsWith("freelance-proposal")
+        ? `Hola,\n\nHe revisado "${title}" y encaja directo con mi experiencia en ${sk}. Puedo entregar un primer hito funcional en 48-72h.\n¿Hacemos una llamada breve de 15 min hoy para alinear requisitos?`
+        : `Hola equipo de ${comp},\n\nMe interesa la posición de ${title}. Trabajo a diario con ${sk} y puedo aportar impacto desde la primera semana.\n¿Podemos hablar 10 minutos esta semana?`;
+      return jsonResponse({ ok: true, pitch: txt, proposal: txt });
+    }
+
+    if (path === "/api/offers/decision-maker") {
+      const off = body.offer || {};
+      const comp = String(off.company || "").trim();
+      const title = String(off.title || "").toLowerCase();
+      const team = /ai|ml|llm|data/.test(title) ? "ai_ml" : (/front|react|ui/.test(title) ? "frontend" : "engineering");
+      const titles = team === "ai_ml" ? ["Head of AI", "CTO", "Engineering Manager"] : ["Engineering Manager", "CTO", "Technical Recruiter"];
+      const qLi = encodeURIComponent(`${comp} ${titles[0]}`);
+      const qXr = encodeURIComponent(`site:linkedin.com/in "${comp}" ("${titles[0]}" OR "CTO")`);
+      const wfSlug = comp.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+      return jsonResponse({
+        ok: true,
+        company: comp,
+        team,
+        domain: "",
+        target_titles: titles,
+        extracted_people: [],
+        xray_links: {
+          linkedin_people: `https://www.linkedin.com/search/results/people/?keywords=${qLi}`,
+          google_xray: `https://www.google.com/search?q=${qXr}`,
+          wellfound_company: wfSlug ? `https://wellfound.com/company/${wfSlug}` : ""
+        },
+        mx_verified: false
+      });
+    }
+
+    if (path === "/api/contacts/permutate") {
+      const norm = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "");
+      const f = norm(body.first_name);
+      const l = norm(body.last_name);
+      const dom = String(body.domain || "").trim().toLowerCase();
+      const cands = f && dom ? [
+        ...(l ? [{ email: `${f}.${l}@${dom}`, weight_pct: 45, mx_verified: false }] : []),
+        { email: `${f}@${dom}`, weight_pct: 36, mx_verified: false },
+        ...(l ? [{ email: `${f[0]}${l}@${dom}`, weight_pct: 14, mx_verified: false }] : [])
+      ] : [];
+      return jsonResponse({ ok: true, domain: dom, mx_verified: false, candidates: cands });
+    }
+
+    if (path === "/api/outreach/followups") {
+      const off = body.offer || {};
+      const comp = String(off.company || "equipo").trim();
+      const role = String(off.title || "el puesto").trim();
+      const to = String(body.to_email || "").trim();
+      const subj = encodeURIComponent(`Re: ${role} en ${comp}`);
+      const steps = [
+        { day_offset: 3, label: "Día +3 · Aporte de valor", body: `Hola,\n\nRetomo mi candidatura para ${role} en ${comp}. Encantado de compartir un caso práctico de 10 minutos.` },
+        { day_offset: 5, label: "Día +5 · Pregunta directa", body: `Hola,\n\n¿Sigue abierto el proceso de ${role} en ${comp}?` },
+        { day_offset: 7, label: "Día +7 · Cierre elegante", body: `Hola,\n\nNo os robo más tiempo; si se reabren prioridades para ${role}, seguimos en contacto.` }
+      ].map((s) => ({ ...s, mailto_url: `mailto:${to}?subject=${subj}&body=${encodeURIComponent(s.body)}` }));
+      return jsonResponse({ ok: true, followups: steps });
+    }
+
+    return jsonResponse(
+      {
+        ok: false,
+        static_mode: true,
+        error: "Esta acción requiere ejecutar el servidor local de AutoJob (python server.py)."
+      },
+      501
+    );
+  };
+})();

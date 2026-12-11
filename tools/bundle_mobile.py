@@ -40,6 +40,20 @@ def bundle_mobile():
     if vendor_src.is_dir():
         shutil.copytree(vendor_src, WWW_DIR / "vendor", ignore=shutil.ignore_patterns("*.map", ".DS_Store"))
 
+    # 1b. Inject remote/static catalog bridge for offline/cloud fallback when no local PC server is configured
+    bridge_src = MOBILE_DIR / "demo-bridge.js"
+    if bridge_src.is_file():
+        shutil.copy2(bridge_src, WWW_DIR / "demo-bridge.js")
+        index_html = WWW_DIR / "index.html"
+        if index_html.is_file():
+            html = index_html.read_text(encoding="utf-8")
+            if "demo-bridge.js" not in html:
+                html = html.replace(
+                    '<script src="mobile-config.js"></script>',
+                    '<script src="demo-bridge.js"></script>\n  <script src="mobile-config.js"></script>',
+                )
+                index_html.write_text(html, encoding="utf-8")
+
     # 2. Copy mascot / branding assets
     assets_src = ROOT / "assets"
     if assets_src.exists():
