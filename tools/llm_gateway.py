@@ -378,16 +378,6 @@ class LLMGateway:
         self._breaker_until: dict[str, float] = {}
         self.breaker_cooldown_sec: float = float(self.config.get("breaker_cooldown_sec", 60.0))
 
-    def is_provider_open(self, provider_id: str, now: float | None = None) -> bool:
-        import time as _t
-        until = self._breaker_until.get(provider_id, 0.0)
-        return (_t.monotonic() if now is None else now) < until
-
-    def trip_provider(self, provider_id: str, now: float | None = None) -> None:
-        import time as _t
-        t_now = _t.monotonic() if now is None else now
-        self._breaker_until[provider_id] = t_now + max(1.0, self.breaker_cooldown_sec)
-
         prov_id = str(self.config.get("cloud_provider") or DEFAULT_CLOUD_PROVIDER).strip().lower()
         if prov_id not in CLOUD_PROVIDERS:
             prov_id = DEFAULT_CLOUD_PROVIDER
@@ -407,6 +397,16 @@ class LLMGateway:
 
         if self.cloud_base_url and not is_safe_cloud_url(self.cloud_base_url):
             raise ValueError(f"Refusing insecure external cloud AI URL (require https): {self.cloud_base_url}")
+
+    def is_provider_open(self, provider_id: str, now: float | None = None) -> bool:
+        import time as _t
+        until = self._breaker_until.get(provider_id, 0.0)
+        return (_t.monotonic() if now is None else now) < until
+
+    def trip_provider(self, provider_id: str, now: float | None = None) -> None:
+        import time as _t
+        t_now = _t.monotonic() if now is None else now
+        self._breaker_until[provider_id] = t_now + max(1.0, self.breaker_cooldown_sec)
 
     # ---------------------------------------------------------------------------
     # Health and Status

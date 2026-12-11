@@ -148,3 +148,6 @@ job_scraper/batch_state.tsv
 
 # Generated Capacitor web bundle (staged by tools/bundle_mobile.py)
 mobile/www/
+
+# Opt-in local LeetCode company-wise KB (synced by tools/sync_leetcode_kb.py; never commit)
+data/leetcode-company-kb.json

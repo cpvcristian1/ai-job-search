@@ -137,6 +137,14 @@
     sdCards: [],
     sdTotal: 0,
     sdLoading: false,
+    lcCompany: '',
+    lcMatched: '',
+    lcWindow: '',
+    lcProblems: [],
+    lcAvailable: true,
+    lcTotalCompanies: 0,
+    lcHint: '',
+    lcLoading: false,
     negotiationData: null,
     negotiationLoading: false,
 
@@ -1495,6 +1503,10 @@
       await loadSystemDesignCards();
       return;
     }
+    if (mode === 'company_coding') {
+      await loadCompanyCoding();
+      return;
+    }
     state.interviewLoading = true;
     state.interviewEval = null;
     state.interviewIdx = 0;
@@ -1732,6 +1744,56 @@
     } finally {
       state.sdLoading = false;
       render();
+    }
+  }
+
+  async function loadCompanyCoding(customCompany) {
+    const off = state.selectedOffer || {};
+    if (typeof customCompany === 'string') {
+      state.lcCompany = customCompany;
+    } else if (!state.lcCompany && off.company) {
+      state.lcCompany = off.company;
+    }
+    state.lcLoading = true;
+    render();
+    try {
+      const p = new URLSearchParams();
+      if (state.lcCompany.trim()) p.set('company', state.lcCompany.trim());
+      p.set('limit', '8');
+      const res = await api('/api/interview/company-coding?' + p.toString());
+      if (res && res.ok) {
+        state.lcAvailable = res.available !== false;
+        state.lcMatched = res.matched_company || '';
+        state.lcWindow = res.window || '';
+        state.lcTotalCompanies = Number(res.total_companies || 0);
+        state.lcProblems = Array.isArray(res.problems) ? res.problems : [];
+        state.lcHint = res.hint || '';
+      }
+    } catch (e) {
+      showToast('Error cargando Coding por empresa: ' + e.message);
+    } finally {
+      state.lcLoading = false;
+      render();
+    }
+  }
+
+  async function downloadAutofillProfile() {
+    try {
+      const res = await api('/api/profile/export-autofill');
+      if (res && res.ok && res.profile) {
+        const blob = new Blob([JSON.stringify(res.profile, null, 2)], { type: 'application/json;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = res.filename || 'autojob-autofill-profile.json';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        showToast('Perfil JSON para job-autofill descargado');
+      }
+    } catch (e) {
+      showToast('Error exportando perfil Autofill: ' + e.message);
     }
   }
 
@@ -3026,9 +3088,32 @@
           <button type="button" class="chip ${state.interviewMode === 'client_discovery' ? 'chip--active' : ''}" data-iv-mode="client_discovery">Discovery Cliente</button>
           <button type="button" class="chip ${state.interviewMode === 'flashcards' ? 'chip--active' : ''}" data-iv-mode="flashcards">Flashcards (5 min)</button>
           <button type="button" class="chip ${state.interviewMode === 'system_design' ? 'chip--active' : ''}" data-iv-mode="system_design">System Design</button>
+          <button type="button" class="chip ${state.interviewMode === 'company_coding' ? 'chip--active' : ''}" data-iv-mode="company_coding">Coding (Empresa)</button>
         </div>
 
-        ${state.interviewMode === 'system_design' ? `
+        ${state.interviewMode === 'company_coding' ? `
+          <div class="glass-card" style="display:flex; flex-direction:column; gap:10px;">
+            <div>
+              <div style="font-weight:800;">Coding por Empresa ${state.lcMatched ? `— ${esc(state.lcMatched)}${state.lcWindow ? ` (${esc(state.lcWindow)})` : ''}` : ''}</div>
+              <div class="slide-caption" style="font-size:12.5px;">Problemas recientes más preguntados en entrevistas técnicas con enlace directo a LeetCode.</div>
+            </div>
+            <div style="display:flex; gap:8px;">
+              <input id="lcCompanyInput" type="search" class="field-input" style="flex:1; min-height:42px; font-size:14px;"
+                value="${esc(state.lcCompany)}" placeholder="Ej. Amazon, Adobe, Google, Stripe, Uber..." />
+              <button id="btnSearchLc" type="button" class="btn-soft" style="min-height:42px; padding:6px 14px;">Buscar</button>
+            </div>
+            ${state.lcLoading ? `<div class="slide-caption">Consultando problemas...</div>` : (!state.lcAvailable ? `
+              <div class="slide-caption" style="font-size:13px; padding:10px; border-radius:10px; background:var(--glass-surface);">
+                KB local no sincronizada aún. ${esc(state.lcHint || 'Ejecuta: python tools/sync_leetcode_kb.py --limit-companies 120')}
+              </div>` : ((state.lcProblems || []).length ? (state.lcProblems || []).map(p => `
+              <div style="padding:11px 12px; border-radius:12px; background:var(--glass-surface); border:1px solid var(--glass-outline); display:flex; flex-direction:column; gap:6px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                  <a href="${esc(p.link)}" target="_blank" rel="noopener noreferrer" style="font-weight:800; font-size:14.5px; color:var(--text-main); text-decoration:none;">${esc(p.title)}</a>
+                  <span class="pill-badge" style="font-size:11px;">${esc(p.difficulty || 'MEDIUM')} · ${Math.round(Number(p.frequency || 0))}%</span>
+                </div>
+                ${(p.topics || []).length ? `<div class="chip-row">${(p.topics || []).slice(0, 4).map(t => `<span class="chip" style="font-size:11px; padding:2px 8px;">${esc(t)}</span>`).join('')}</div>` : ''}
+              </div>`).join('') : `<div class="slide-caption">Sin resultados para "${esc(state.lcCompany || 'esta empresa')}" (${state.lcTotalCompanies} empresas en índice). Prueba con Amazon, Google, Meta o Adobe.</div>`))}
+          </div>` : (state.interviewMode === 'system_design' ? `
           <div class="glass-card" style="display:flex; flex-direction:column; gap:10px;">
             <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
               <div>
@@ -3156,7 +3241,7 @@
               ${(ev.tips || []).slice(0, 3).map(t => `<div style="font-size:14px;">• ${esc(t)}</div>`).join('')}
               ${ev.ai_feedback ? `<div style="font-size:14px; color:var(--text-sub); margin-top:4px;">${esc(ev.ai_feedback)}</div>` : ''}
             </div>
-          </div>` : ''}`)} `,
+          </div>` : ''}`))} `,
       footerHtml: `<button id="btnBackToHome" class="btn-primary">Buscar otra oferta ${I.svg('arrowRight', '', 19)}</button>`,
     };
   }
@@ -3721,6 +3806,7 @@
         <div style="font-weight:800; display:flex; align-items:center; gap:8px;">${I.svg('externalLink', '', 18)} Portfolio Web (1 clic)</div>
         <div class="slide-caption">Genera una página HTML estática lista para publicar con tu perfil y proyectos.</div>
         <button id="btnDownloadPortfolio" class="btn-soft" style="min-height:40px; font-size:14px;">Descargar mi Portfolio (.html)</button>
+        <button id="btnExportAutofill" class="btn-soft" style="min-height:40px; font-size:14px;">Exportar perfil Autofill (Chrome)</button>
       </div>
 
       <a href="/classic" class="btn-link-subtle" style="text-decoration:none; font-size:14px;">
@@ -3827,6 +3913,8 @@
     document.getElementById('btnDrawerUsb').onclick = () => saveServerConnection('http://127.0.0.1:8931');
     const bPortf = document.getElementById('btnDownloadPortfolio');
     if (bPortf) bPortf.onclick = downloadPortfolioHtml;
+    const bAutofill = document.getElementById('btnExportAutofill');
+    if (bAutofill) bAutofill.onclick = downloadAutofillProfile;
   }
 
   // --- Enlace de eventos de cada diapositiva ---
@@ -4259,6 +4347,12 @@
     }
     const bSd = document.getElementById('btnSearchSd');
     if (bSd) bSd.onclick = () => loadSystemDesignCards(sdInp ? sdInp.value : state.sdQuery);
+    const lcInp = document.getElementById('lcCompanyInput');
+    if (lcInp) {
+      lcInp.onkeydown = (ev) => { if (ev.key === 'Enter') loadCompanyCoding(lcInp.value); };
+    }
+    const bLc = document.getElementById('btnSearchLc');
+    if (bLc) bLc.onclick = () => loadCompanyCoding(lcInp ? lcInp.value : state.lcCompany);
     document.querySelectorAll('[data-sd-speak]').forEach(btn => {
       btn.onclick = () => {
         const c = (state.sdCards || [])[Number(btn.getAttribute('data-sd-speak'))];

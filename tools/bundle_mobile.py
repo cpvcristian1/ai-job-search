@@ -60,11 +60,12 @@ def bundle_mobile():
         assets_dst = WWW_DIR / "assets"
         shutil.copytree(assets_src, assets_dst, ignore=shutil.ignore_patterns("*.tmp", ".DS_Store"))
 
-    sd_kb = ROOT / "data" / "system-design-kb.json"
-    if sd_kb.is_file():
-        data_dst = WWW_DIR / "data"
-        data_dst.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(sd_kb, data_dst / "system-design-kb.json")
+    for kb_name in ("system-design-kb.json", "leetcode-company-kb.json"):
+        kb_src = ROOT / "data" / kb_name
+        if kb_src.is_file():
+            data_dst = WWW_DIR / "data"
+            data_dst.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(kb_src, data_dst / kb_name)
 
     # 3. Security sanity check: forbidden files must NEVER be in mobile/www
     forbidden = ["server.py", "job_search_tracker.csv", ".env", "seen_jobs.json", "settings.json"]

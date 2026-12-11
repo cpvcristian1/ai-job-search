@@ -61,6 +61,8 @@ import llm_gateway as lg
 import notifications
 import offer_classify
 import outreach_composer
+import autofill_profile_exporter
+import leetcode_kb
 import portfolio_builder
 import system_design_kb
 import portal_fetch
@@ -2284,6 +2286,16 @@ class Handler(BaseHTTPRequestHandler):
                 prof = {}
             html_out = portfolio_builder.build_portfolio_html(master, profile=prof)
             self._json({"ok": True, "filename": "portfolio.html", "html": html_out})
+        elif path == "/api/profile/export-autofill":
+            master = resume_schema.load_or_build_master_resume(Path(ROOT), persist=False)
+            try:
+                prof = profile_writer.read_profile()
+            except OSError:
+                prof = {}
+            settings = read_settings()
+            db = settings.get("dealbreakers") if isinstance(settings.get("dealbreakers"), dict) else {}
+            payload = autofill_profile_exporter.export_job_autofill_profile(prof, master_resume=master, dealbreakers=db)
+            self._json({"ok": True, "filename": "autojob-autofill-profile.json", "profile": payload})
         elif path == "/api/interview/system-design":
             q_txt = (qs.get("q", [""])[0] or "").strip()
             comp = (qs.get("company", [""])[0] or "").strip()
@@ -2292,6 +2304,15 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError:
                 lim = 6
             self._json(system_design_kb.search_kb(q_txt, company=comp, limit=lim))
+        elif path == "/api/interview/company-coding":
+            comp = (qs.get("company", [""])[0] or "").strip()
+            diff = (qs.get("difficulty", [""])[0] or "").strip()
+            topic = (qs.get("topic", [""])[0] or "").strip()
+            try:
+                lim = max(1, min(20, int(qs.get("limit", ["8"])[0] or "8")))
+            except ValueError:
+                lim = 8
+            self._json(leetcode_kb.query_company_coding(company=comp, difficulty=diff, topic=topic, limit=lim))
         elif path == "/api/portals/doctor":
             st = portal_sync.read_sync_status(Path(ROOT), settings=read_settings())
             reg = portal_list(ROOT).get("portals", [])

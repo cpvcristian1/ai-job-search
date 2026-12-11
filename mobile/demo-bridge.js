@@ -32,6 +32,7 @@
   let clustersPromise = null;
   let summaryPromise = null;
   let sdKbPromise = null;
+  let lcKbPromise = null;
 
   const SD_SYNONYMS = {
     cachear: "cache", colas: "queue", cola: "queue", mensajeria: "messaging",
@@ -57,6 +58,15 @@
         .catch(() => ({ entries: [] }));
     }
     return sdKbPromise;
+  }
+
+  async function loadLcKb() {
+    if (!lcKbPromise) {
+      lcKbPromise = originalFetch("data/leetcode-company-kb.json", { cache: "no-cache" })
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null);
+    }
+    return lcKbPromise;
   }
 
   function jsonResponse(data, status = 200) {
@@ -676,6 +686,85 @@
       const sk = (Array.isArray(prof.skills) ? prof.skills : []).map((x) => `<span class="pill">${escHtml(x)}</span>`).join("");
       const htmlDoc = `<!doctype html><html lang="es"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>${escHtml(prof.name)} — Portfolio</title><style>body{margin:0;font-family:system-ui,sans-serif;background:#0b1020;color:#edf2ff;padding:32px 18px}main{max-width:820px;margin:0 auto;display:flex;flex-direction:column;gap:20px}.card{background:#131b31;border:1px solid rgba(255,255,255,.1);border-radius:16px;padding:22px}.pill{display:inline-block;margin:4px;padding:5px 11px;border-radius:999px;background:rgba(94,234,212,.14);color:#5eead4}</style></head><body><main><header class="card"><h1>${escHtml(prof.name || "Portfolio")}</h1><p>${escHtml(prof.target_role || "Software / AI Engineer")}</p></header><section class="card"><h2>Stack</h2><div>${sk}</div></section></main></body></html>`;
       return jsonResponse({ ok: true, filename: "portfolio.html", html: htmlDoc });
+    }
+
+    if (path === "/api/profile/export-autofill") {
+      const prof = readLS(LS_PROFILE, {});
+      const db = readLS(LS_DEALBREAKERS, {});
+      const parts = String(prof.name || "").trim().split(/\s+/).filter(Boolean);
+      const firstName = parts[0] || "";
+      const firstSurname = parts.length >= 2 ? (parts.length === 2 ? parts[1] : parts[parts.length - 2]) : "";
+      const secondSurname = parts.length >= 3 ? parts[parts.length - 1] : "";
+      const minSal = Number(db.min_salary_eur || 0);
+      const payload = {
+        schema: "jobAutofillProfileV1",
+        personal: {
+          firstName, preferredName: firstName, middleName: "",
+          firstSurname, secondSurname, useBothSurnamesInSingleField: true,
+          email: String(prof.email || ""), phoneCountryCode: "+34",
+          phoneCountryNameEn: "Spain", phoneCountryNameEs: "España",
+          phoneNumber: String(prof.phone || "").replace(/^\+34/, "").replace(/\D/g, ""),
+          phoneDefaultMode: "auto",
+          linkedin: String(prof.linkedin || ""), github: String(prof.github || ""),
+          portfolio: String(prof.portfolio || ""), pronouns: "prefer_not_to_say"
+        },
+        location: {
+          countryEn: "Spain", countryEs: "España", countryIso: "ES",
+          nationalityEn: "Spanish", nationalityEs: "Española",
+          autonomousCommunity: "", state: "", province: "",
+          city: String(prof.city || ""), postalCode: "", address: "", addressLine2: ""
+        },
+        career: {
+          currentCompany: "", currentTitle: String(prof.target_role || ""),
+          yearsOfExperience: "", highestDegree: "", university: "", fieldOfStudy: "",
+          graduationYear: "", expectedDegree: "", expectedUniversity: "",
+          expectedFieldOfStudy: "", expectedGraduationYear: "", gpa: "",
+          englishLevel: "", spanishLevel: "Native"
+        },
+        screening: {
+          gender: "prefer_not_to_say", authorizedToWork: "yes", requireSponsorship: "no",
+          willingToRelocate: "", workMode: db.no_onsite ? "remote" : "", noticePeriod: "",
+          salaryExpectation: minSal > 0 ? `${minSal} EUR` : "", referralSource: "Company Website",
+          workedBefore: "no", over18: "yes", veteranStatus: "prefer_not_to_say",
+          disabilityStatus: "prefer_not_to_say", ethnicity: "prefer_not_to_say",
+          drivingLicense: "", nonCompeteAgreement: "no", autoCheckPrivacyConsent: true
+        },
+        customRules: minSal > 0 ? [{ keywords: "salary|compensation|salario", answer: `${minSal} EUR` }] : []
+      };
+      return jsonResponse({ ok: true, filename: "autojob-autofill-profile.json", profile: payload });
+    }
+
+    if (path === "/api/interview/company-coding") {
+      const kb = await loadLcKb();
+      const companies = kb && kb.companies ? kb.companies : {};
+      const comp = (u.searchParams.get("company") || "").trim();
+      const lim = Math.max(1, Math.min(20, Number(u.searchParams.get("limit") || 8) || 8));
+      const keys = Object.keys(companies);
+      if (!keys.length) {
+        return jsonResponse({
+          ok: true, available: false, company: comp, matched_company: "", window: "",
+          total_companies: 0, count: 0, problems: [],
+          hint: "Sincroniza la KB local con: python tools/sync_leetcode_kb.py --limit-companies 120"
+        });
+      }
+      const norm = comp.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+      let entry = companies[norm] || null;
+      if (!entry && norm) {
+        const hit = keys.find((k) => norm.includes(k) || k.includes(norm));
+        if (hit) entry = companies[hit];
+      }
+      if (!entry) {
+        return jsonResponse({
+          ok: true, available: true, company: comp, matched_company: "", window: "",
+          total_companies: keys.length, count: 0, problems: [],
+          sample_companies: keys.slice(0, 12).map((k) => companies[k].name || k)
+        });
+      }
+      const probs = (entry.problems || []).slice(0, lim);
+      return jsonResponse({
+        ok: true, available: true, company: comp, matched_company: entry.name || norm,
+        window: entry.window || "", total_companies: keys.length, count: probs.length, problems: probs
+      });
     }
 
     if (path === "/api/interview/system-design") {

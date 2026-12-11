@@ -212,17 +212,45 @@ def _human_questions_for(fields: list[dict]) -> list[dict]:
     return pending
 
 
+def _is_sensitive_or_noise_field(field: dict) -> bool:
+    """Never auto-fill passwords, CAPTCHAs, or newsletter/marketing opt-ins."""
+    ftype = str(field.get("type") or "").lower()
+    if ftype == "input[password]":
+        return True
+    blob = " ".join(
+        str(field.get(k) or "").lower()
+        for k in ("name", "placeholder", "selector")
+    )
+    return any(
+        tok in blob
+        for tok in (
+            "password", "passwd", "passcode", "captcha", "recaptcha",
+            "hcaptcha", "turnstile", "newsletter", "marketing", "promotional",
+            "subscribe", "boletin", "boletín",
+        )
+    )
+
+
 def _generate_responses(fields: list[dict], context: dict | None = None) -> dict:
     """Generate a value for each field based on available context.
 
     In a real deployment this would call an LLM. For the test we use static
     data derived from the field name/placeholder.
     """
+    from autofill_profile_exporter import split_spanish_name
+
     responses: dict[str, str] = {}
+    ctx = context if isinstance(context, dict) else {}
+    full_name = str(ctx.get("name") or "Juan Pérez").strip()
+    first_name, first_surname, second_surname = split_spanish_name(full_name)
 
     for f in fields:
         selector = f["selector"]
         field_type = f["type"]
+
+        if _is_sensitive_or_noise_field(f):
+            responses[selector] = ""
+            continue
 
         # Never auto-fill consent/GDPR or diversity/EEO fields without human review
         if _classify_question is not None:
@@ -242,17 +270,26 @@ def _generate_responses(fields: list[dict], context: dict | None = None) -> dict
         # Simple heuristic: build a reasonable default from placeholder or name
         placeholder = (f.get("placeholder") or "").lower()
         name = (f.get("name") or "").lower()
+        hint = f"{placeholder} {name}"
 
         if field_type in ("input[text]", "input[email]", "input[url]", "input[tel]",
                           "input[search]", "textarea"):
-            if "nombre" in placeholder or "nombre" in name:
-                responses[selector] = "Juan Pérez"
+            if any(k in hint for k in ("segundo apellido", "second_surname", "second surname", "apellido2", "surname2")):
+                responses[selector] = second_surname
+            elif any(k in hint for k in ("primer apellido", "first_surname", "first surname", "apellido1", "surname1")):
+                responses[selector] = first_surname
+            elif any(k in hint for k in ("apellidos", "last_name", "lastname", "last name", "surname")):
+                responses[selector] = " ".join(p for p in (first_surname, second_surname) if p)
+            elif any(k in hint for k in ("first_name", "firstname", "first name", "given_name")):
+                responses[selector] = first_name
+            elif "nombre" in placeholder or "nombre" in name:
+                responses[selector] = full_name
             elif "email" in placeholder or "email" in name:
-                responses[selector] = "juan.perez@example.com"
+                responses[selector] = str(ctx.get("email") or "juan.perez@example.com")
             elif "portfolio" in placeholder or "portfolio" in name:
-                responses[selector] = "https://example.com"
+                responses[selector] = str(ctx.get("portfolio") or "https://example.com")
             elif "linkedin" in placeholder or "linkedin" in name:
-                responses[selector] = "https://linkedin.com/in/juan-perez"
+                responses[selector] = str(ctx.get("linkedin") or "https://linkedin.com/in/juan-perez")
             elif "cv" in placeholder or "cv" in name:
                 responses[selector] = "cv.pdf"
             elif "cover" in placeholder or "cover" in name:
